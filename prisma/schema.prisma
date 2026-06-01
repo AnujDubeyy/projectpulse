@@ -1,0 +1,240 @@
+datasource db {
+  provider = "sqlite"
+  url      = "file:./dev.db"
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+model User {
+  id            Int            @id @default(autoincrement())
+  email         String         @unique
+  passwordHash  String
+  status        String         @default("Active")
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  roles         UserRole[]
+  consultant    Consultant?
+  taskChanges   TaskHistory[]
+  notifications Notification[]
+
+  @@index([email])
+}
+
+model Role {
+  id        Int        @id @default(autoincrement())
+  name      String     @unique
+  users     UserRole[]
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+}
+
+model UserRole {
+  userId    Int
+  roleId    Int
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role      Role     @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@id([userId, roleId])
+  @@index([userId])
+  @@index([roleId])
+}
+
+model Consultant {
+  id           Int                 @id @default(autoincrement())
+  userId       Int                 @unique
+  user         User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  firstName    String
+  lastName     String
+  mobile       String?
+  department   String?
+  designation  String?
+  ratePerMonth Float?
+  profileImage String?
+  status       String              @default("Active")
+  createdAt    DateTime            @default(now())
+  updatedAt    DateTime            @updatedAt
+  customers    CustomerConsultant[]
+  projects     ProjectConsultant[]
+  actingProj   Project[]           @relation("ActingManager")
+  managedProj  Project[]           @relation("Manager")
+  tasks        Task[]
+  timeLogs     TimeLog[]
+}
+
+model Customer {
+  id            String               @id
+  name          String
+  category      String?
+  contactPerson String?
+  email         String?
+  mobile        String?
+  country       String?
+  state         String?
+  city          String?
+  address       String?
+  status        String               @default("Active")
+  description   String?
+  createdAt     DateTime             @default(now())
+  updatedAt     DateTime             @updatedAt
+  consultants   CustomerConsultant[]
+  projects      Project[]
+}
+
+model CustomerConsultant {
+  customerId   String
+  consultantId Int
+  customer     Customer   @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  consultant   Consultant @relation(fields: [consultantId], references: [id], onDelete: Cascade)
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  @@id([customerId, consultantId])
+  @@index([customerId])
+  @@index([consultantId])
+}
+
+model Project {
+  id                    String              @id
+  name                  String
+  customerId            String
+  customer              Customer            @relation(fields: [customerId], references: [id])
+  startDate             DateTime?
+  endDate               DateTime?
+  billingType           String
+  projectType           String
+  status                String              @default("Active")
+  actingManagerId       Int?
+  actingManager         Consultant?         @relation("ActingManager", fields: [actingManagerId], references: [id])
+  managerId             Int?
+  manager               Consultant?         @relation("Manager", fields: [managerId], references: [id])
+  plannedEffortHours    Float?
+  salesOrderNumber      String?
+  overheadPerPersonMonth Float?
+  description           String?
+  createdAt             DateTime            @default(now())
+  updatedAt             DateTime            @updatedAt
+  consultants           ProjectConsultant[]
+  sprints               Sprint[]
+  tasks                 Task[]
+  timeLogs              TimeLog[]
+
+  @@index([customerId])
+  @@index([status])
+}
+
+model ProjectConsultant {
+  projectId    String
+  consultantId Int
+  project      Project    @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  consultant   Consultant @relation(fields: [consultantId], references: [id], onDelete: Cascade)
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  @@id([projectId, consultantId])
+  @@index([projectId])
+  @@index([consultantId])
+}
+
+model Sprint {
+  id         Int       @id @default(autoincrement())
+  sprintCode String?
+  name       String
+  projectId  String
+  project    Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  startDate  DateTime?
+  endDate    DateTime?
+  status     String    @default("Open")
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  tasks      Task[]
+  timeLogs   TimeLog[]
+
+  @@index([projectId])
+  @@index([status])
+}
+
+model Task {
+  id                   Int           @id @default(autoincrement())
+  taskCode             String?
+  name                 String
+  projectId            String
+  project              Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  sprintId             Int?
+  sprint               Sprint?       @relation(fields: [sprintId], references: [id], onDelete: SetNull)
+  assignedConsultantId Int?
+  assignedConsultant   Consultant?   @relation(fields: [assignedConsultantId], references: [id], onDelete: SetNull)
+  startDate            DateTime?
+  endDate              DateTime?
+  status               String        @default("TO DO")
+  description          String?
+  taskType             String?       @default("External")
+  billingType          String?       @default("Billable")
+  actualStartDate      DateTime?
+  actualEndDate        DateTime?
+  plannedStartDate     DateTime?
+  plannedEndDate       DateTime?
+  plannedEffort        Float?        @default(0)
+  actualEffort         Float?        @default(0)
+  totalEffort          Float?        @default(0)
+  completedEffort      Float?        @default(0)
+  priority             String?
+  category             String?
+  createdAt            DateTime      @default(now())
+  updatedAt            DateTime      @updatedAt
+  timeLogs             TimeLog[]
+  history              TaskHistory[]
+
+  @@index([projectId])
+  @@index([sprintId])
+  @@index([assignedConsultantId])
+  @@index([status])
+}
+
+model TimeLog {
+  id           Int        @id @default(autoincrement())
+  projectId    String
+  project      Project    @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  sprintId     Int?
+  sprint       Sprint?    @relation(fields: [sprintId], references: [id], onDelete: Cascade)
+  taskId       Int?
+  task         Task?      @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  consultantId Int
+  consultant   Consultant @relation(fields: [consultantId], references: [id], onDelete: Cascade)
+  hours        Float
+  logDate      DateTime
+  description  String?
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  @@index([projectId])
+  @@index([taskId])
+  @@index([consultantId])
+}
+
+model TaskHistory {
+  id          Int      @id @default(autoincrement())
+  taskId      Int
+  task        Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  oldStatus   String
+  newStatus   String
+  changedById Int
+  changedBy   User     @relation(fields: [changedById], references: [id])
+  changedAt   DateTime @default(now())
+
+  @@index([taskId])
+}
+
+model Notification {
+  id         Int      @id @default(autoincrement())
+  userId     Int
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  message    String
+  readStatus Boolean  @default(false)
+  createdAt  DateTime @default(now())
+
+  @@index([userId])
+}

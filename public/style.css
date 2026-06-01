@@ -1,0 +1,48 @@
+/* Supplementary Glassmorphic CSS variables and utility classes */
+
+:root {
+  --brand-crimson: #c53030;
+  --brand-crimson-hover: #9b2c2c;
+  --brand-gold: #d69e2e;
+  --brand-emerald: #2f855a;
+  --brand-teal: #319795;
+}
+
+/* Slide in animation for notifications */
+@keyframes slideIn {
+  from {
+    transform: translateY(-1rem);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+.animate-slide-in {
+  animation: slideIn 0.2s ease-out forwards;
+}
+
+/* Pulsing warning glow for budget variance exceeding 90% */
+@keyframes warningPulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(197, 48, 48, 0.4);
+  }
+  50% {
+    box-shadow: 0 0 0 8px rgba(197, 48, 48, 0);
+  }
+}
+
+.warning-pulse {
+  animation: warningPulse 2s infinite;
+}
+
+/* Table stripe design */
+.table-row-striped:nth-child(even) {
+  background-color: rgba(248, 250, 252, 0.6);
+}
+
+.table-row-striped:hover {
+  background-color: rgba(241, 245, 249, 0.9);
+}

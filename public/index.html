@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en" class="h-full bg-slate-50">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ProjectPulse - Project Delivery Management System</title>
+  
+  <!-- Modern Typography (Inter & Outfit) -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet">
+  
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  
+  <!-- jsPDF + AutoTable for PDF export (deferred to prevent render blocking) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" defer></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js" defer></script>
+  
+  <!-- Local Lucide Icons -->
+  <script src="/vendor/lucide/lucide.js"></script>
+  
+  <!-- Tailwind & Glassmorphism Configuration -->
+  <script>
+    if (typeof tailwind !== 'undefined') {
+      tailwind.config = {
+        theme: {
+          extend: {
+            fontFamily: {
+              sans: ['Inter', 'sans-serif'],
+              outfit: ['Outfit', 'sans-serif'],
+            },
+            colors: {
+              brand: {
+                crimson: '#c53030', // Visual-match Red/Crimson
+                'crimson-dark': '#9b2c2c',
+                gold: '#d69e2e',
+                emerald: '#2f855a',
+                teal: '#319795',
+              }
+            }
+          }
+        }
+      }
+    }
+  </script>
+
+  <style>
+    /* Custom Scrollbars */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #cbd5e1;
+      border-radius: 4px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #94a3b8;
+    }
+
+    /* Glassmorphism Styles */
+    .glass-card {
+      background: rgba(255, 255, 255, 0.8);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+    }
+    .glass-sidebar {
+      background: linear-gradient(180deg, rgba(15, 23, 42, 0.98) 0%, rgba(30, 41, 59, 0.98) 100%);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+    }
+
+    /* Active Nav Item */
+    .nav-item-active {
+      background-color: rgba(255, 255, 255, 0.1);
+      color: #ffffff !important;
+      border-left: 4px solid #c53030;
+    }
+  </style>
+</head>
+<body class="h-full font-sans text-slate-700 antialiased overflow-hidden">
+  
+  <!-- Root Mounting Container -->
+  <div id="root" class="h-full"></div>
+
+  <!-- Local React 18 & ReactDOM 18 -->
+  <script src="/vendor/react/react.development.js"></script>
+  <script src="/vendor/react-dom/react-dom.development.js"></script>
+  
+  <!-- Custom Application Script (with cache buster) -->
+  <script type="module" src="/app.js?v=1.0.2"></script>
+</body>
+</html>
