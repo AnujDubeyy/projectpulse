@@ -2108,8 +2108,27 @@ function ConsultantDetailView({ id, token, activeRole, activeTab: routerActiveTa
     designation: '',
     ratePerMonth: '',
     status: '',
-    roles: []
+    roles: [],
+    profileImage: ''
   });
+
+  const fileInputRef = useRef(null);
+
+  const handleFileChange = (e) => {
+    const file = e.target.files[0];
+    if (file) {
+      const MAX_SIZE = 2 * 1024 * 1024; // 2MB
+      if (file.size > MAX_SIZE) {
+        showToast('Profile picture size must be less than 2MB', 'error');
+        return;
+      }
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        setEditData(prev => ({ ...prev, profileImage: reader.result }));
+      };
+      reader.readAsDataURL(file);
+    }
+  };
 
   // Pagination for project list
   const [currentPage, setCurrentPage] = useState(1);
@@ -2147,7 +2166,8 @@ function ConsultantDetailView({ id, token, activeRole, activeTab: routerActiveTa
           designation: data.designation || '',
           ratePerMonth: data.ratePerMonth || '0',
           status: data.status || 'Active',
-          roles: data.roles || []
+          roles: data.roles || [],
+          profileImage: data.profileImage || ''
         });
         setTimeout(() => {
           if (window.lucide) window.lucide.createIcons();
@@ -2368,8 +2388,35 @@ function ConsultantDetailView({ id, token, activeRole, activeTab: routerActiveTa
                   <!-- Profile Image Avatar -->
                   <div class="pt-2">
                     <label class="block text-slate-800 text-sm font-bold mb-3">Consultant Profile Image</label>
-                    <div class="w-28 h-28 rounded-full border border-slate-200 overflow-hidden shadow-md flex items-center justify-center bg-slate-50 relative group">
-                      <img src="${c.profileImage || 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d'}" class="w-full h-full object-cover transition-all" />
+                    <div class="flex items-center space-x-6">
+                      <div class="relative w-28 h-28 rounded-full border border-slate-200 shadow-md overflow-hidden bg-slate-50 flex items-center justify-center">
+                        ${(isEditing ? editData.profileImage : c.profileImage) ? html`
+                          <img src=${isEditing ? editData.profileImage : c.profileImage} class="w-full h-full object-cover" />
+                        ` : html`
+                          <div class="w-full h-full bg-[#007bff]/10 flex items-center justify-center text-[#007bff]">
+                            <i data-lucide="user" class="w-12 h-12"></i>
+                          </div>
+                        `}
+                        ${isEditing && html`
+                          <button
+                            type="button"
+                            onClick=${() => fileInputRef.current && fileInputRef.current.click()}
+                            class="absolute inset-0 bg-slate-900/60 flex flex-col items-center justify-center text-white hover:bg-slate-900/75 transition-all cursor-pointer"
+                          >
+                            <i data-lucide="camera" class="w-5 h-5 mb-1 animate-pulse"></i>
+                            <span class="text-[9px] font-bold uppercase tracking-wider">Upload</span>
+                          </button>
+                        `}
+                      </div>
+                      ${isEditing && html`
+                        <input
+                          type="file"
+                          ref=${fileInputRef}
+                          onChange=${handleFileChange}
+                          accept="image/*"
+                          class="hidden"
+                        />
+                      `}
                     </div>
                   </div>
                 </div>
@@ -2577,17 +2624,18 @@ function AddProjectForm({ token, onBack, onSuccess, showToast }) {
     customerId: '',
     startDate: '',
     endDate: '',
-    billingType: 'Billable',
-    projectType: 'CSMP',
+    billingType: '',
+    projectType: '',
     status: 'Active',
     managerId: '',
     actingManagerId: '',
     plannedEffortHours: '',
     salesOrderNumber: '',
-    overheadPerPersonMonth: '',
+    overheadPerPersonMonth: '0',
     description: ''
   });
 
+  const [errors, setErrors] = useState({});
   const [allCustomers, setAllCustomers] = useState([]);
   const [allConsultants, setAllConsultants] = useState([]);
 
@@ -2611,18 +2659,34 @@ function AddProjectForm({ token, onBack, onSuccess, showToast }) {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!formData.id || !formData.name || !formData.customerId || !formData.billingType || !formData.projectType) {
-      showToast('Project ID, Project Name, Customer, Billing Type, and Project Type are required.', 'error');
+
+    // Enforce validations
+    const newErrors = {};
+    if (!formData.customerId) newErrors.customerId = 'Customer is required';
+    if (!formData.id) newErrors.id = 'Project ID is required';
+    if (!formData.name) newErrors.name = 'Project Name is required';
+    if (!formData.startDate) newErrors.startDate = 'Start Date is required';
+    if (!formData.endDate) newErrors.endDate = 'End Date is required';
+    if (!formData.billingType) newErrors.billingType = 'Billing Type is required';
+    if (!formData.projectType) newErrors.projectType = 'Type is required';
+    if (!formData.status) newErrors.status = 'Status is required';
+    if (!formData.managerId) newErrors.managerId = 'Manager is required';
+
+    if (Object.keys(newErrors).length > 0) {
+      setErrors(newErrors);
+      showToast('Please fill all the required fields.', 'error');
       return;
     }
+
+    setErrors({});
 
     try {
       const payload = {
         ...formData,
-        managerId: formData.managerId ? parseInt(formData.managerId) : null,
-        actingManagerId: formData.actingManagerId ? parseInt(formData.actingManagerId) : null,
+        managerId: formData.managerId ? parseInt(formData.managerId, 10) : null,
+        actingManagerId: formData.actingManagerId ? parseInt(formData.actingManagerId, 10) : null,
         plannedEffortHours: formData.plannedEffortHours ? parseFloat(formData.plannedEffortHours) : null,
-        overheadPerPersonMonth: formData.overheadPerPersonMonth ? parseFloat(formData.overheadPerPersonMonth) : null
+        overheadPerPersonMonth: formData.overheadPerPersonMonth ? parseFloat(formData.overheadPerPersonMonth) : 0
       };
 
       const res = await fetch(`${API_BASE}/projects`, {
@@ -2646,199 +2710,277 @@ function AddProjectForm({ token, onBack, onSuccess, showToast }) {
     }
   };
 
+  const handleInputChange = (field, val) => {
+    setFormData(prev => ({ ...prev, [field]: val }));
+    if (val) {
+      setErrors(prev => ({ ...prev, [field]: '' }));
+    } else {
+      let label = '';
+      if (field === 'customerId') label = 'Customer is required';
+      else if (field === 'id') label = 'Project ID is required';
+      else if (field === 'name') label = 'Project Name is required';
+      else if (field === 'startDate') label = 'Start Date is required';
+      else if (field === 'endDate') label = 'End Date is required';
+      else if (field === 'billingType') label = 'Billing Type is required';
+      else if (field === 'projectType') label = 'Type is required';
+      else if (field === 'status') label = 'Status is required';
+      else if (field === 'managerId') label = 'Manager is required';
+
+      if (label) {
+        setErrors(prev => ({ ...prev, [field]: label }));
+      }
+    }
+  };
+
   return html`
-    <div class="space-y-6 select-none">
+    <div class="space-y-6 select-none animate-fade-in">
       <h2 class="text-3xl font-bold text-slate-800 font-outfit">Add Project</h2>
       
-      <!-- Blue tab header -->
-      <div class="bg-[#007bff] flex items-end pt-3 px-4 select-none rounded-t-2xl shadow-sm">
-        <div class="px-6 py-3 font-semibold text-sm rounded-t-lg bg-white text-slate-800">
-          Project Details
-        </div>
-      </div>
-
-      <div class="bg-white border-x border-b border-slate-200 rounded-b-2xl p-8 shadow-sm flex flex-col">
-        <form onSubmit=${handleSubmit} class="space-y-6">
-          <div class="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-4">
-            
-            <div class="flex flex-col">
-              <label class="text-sm font-semibold text-slate-800 mb-1">Project ID<span class="text-red-500">*</span></label>
-              <input 
-                type="text" 
-                value=${formData.id} 
-                onChange=${(e) => setFormData({...formData, id: e.target.value})} 
-                placeholder="e.g. 001-General Activities" 
-                class="w-full px-4 py-2 bg-white border border-slate-200 text-slate-800 rounded focus:outline-none focus:ring-2 focus:ring-blue-600/20 text-sm font-medium" 
-                required
-              />
+      <form onSubmit=${handleSubmit} class="space-y-6">
+        
+        <!-- Customer Details Box -->
+        <div>
+          <div class="bg-[#007bff] flex items-end pt-3 px-4 select-none rounded-t-2xl shadow-sm">
+            <div class="px-6 py-3 font-semibold text-sm rounded-t-lg bg-white text-slate-800">
+              Customer Details
             </div>
+          </div>
 
-            <div class="flex flex-col">
-              <label class="text-sm font-semibold text-slate-800 mb-1">Project Name<span class="text-red-500">*</span></label>
-              <input 
-                type="text" 
-                value=${formData.name} 
-                onChange=${(e) => setFormData({...formData, name: e.target.value})} 
-                placeholder="Project Name" 
-                class="w-full px-4 py-2 bg-white border border-slate-200 text-slate-800 rounded focus:outline-none focus:ring-2 focus:ring-blue-600/20 text-sm font-medium" 
-                required
-              />
-            </div>
-
-            <div class="flex flex-col">
-              <label class="text-sm font-semibold text-slate-800 mb-1">Customer<span class="text-red-500">*</span></label>
+          <div class="bg-white border-x border-b border-slate-200 rounded-b-2xl p-8 shadow-sm flex flex-col">
+            <div class="flex flex-col w-full">
+              <label class="text-sm font-bold text-slate-800 mb-1">Customer<span class="text-red-500">*</span></label>
               <select 
+                key="add-proj-customer"
                 value=${formData.customerId} 
-                onChange=${(e) => setFormData({...formData, customerId: e.target.value})} 
-                class="w-full px-4 py-2 bg-white border border-slate-200 text-slate-800 rounded focus:outline-none focus:ring-2 focus:ring-blue-600/20 text-sm font-medium"
-                required
+                onChange=${(e) => handleInputChange('customerId', e.target.value)} 
+                class="w-full px-4 py-2.5 bg-white border border-slate-200 text-slate-800 rounded focus:outline-none focus:ring-2 focus:ring-blue-600/20 text-sm font-semibold appearance-none"
+                style=${{ backgroundImage: 'url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 24 24\' fill=\'none\' stroke=\'%234a5568\' stroke-width=\'2\' stroke-linecap=\'round\' stroke-linejoin=\'round\'%3E%3Cpolyline points=\'6 9 12 15 18 9\'/%3E%3C/svg%3E")', backgroundPosition: 'right 1rem center', backgroundRepeat: 'no-repeat', backgroundSize: '1.25em' }}
               >
                 <option value="">Select Customer</option>
                 ${allCustomers.map(cust => html`<option key=${cust.id} value=${cust.id}>${cust.name}</option>`)}
               </select>
+              ${errors.customerId && html`<span class="text-red-500 text-xs mt-1 font-semibold">${errors.customerId}</span>`}
             </div>
+          </div>
+        </div>
 
-            <div class="flex flex-col">
-              <label class="text-sm font-semibold text-slate-800 mb-1">Status<span class="text-red-500">*</span></label>
-              <select 
-                value=${formData.status} 
-                onChange=${(e) => setFormData({...formData, status: e.target.value})} 
-                class="w-full px-4 py-2 bg-white border border-slate-200 text-slate-800 rounded focus:outline-none focus:ring-2 focus:ring-blue-600/20 text-sm font-medium"
-              >
-                <option value="Active">ACTIVE</option>
-                <option value="Inactive">INACTIVE</option>
-                <option value="Closed">CLOSED</option>
-                <option value="Deleted">DELETED</option>
-              </select>
+        <!-- Project Details Box -->
+        <div>
+          <div class="bg-[#007bff] flex items-end pt-3 px-4 select-none rounded-t-2xl shadow-sm">
+            <div class="px-6 py-3 font-semibold text-sm rounded-t-lg bg-white text-slate-800">
+              Project Details
             </div>
-
-            <div class="flex flex-col">
-              <label class="text-sm font-semibold text-slate-800 mb-1">Start Date</label>
-              <input 
-                type="date" 
-                value=${formData.startDate} 
-                onChange=${(e) => setFormData({...formData, startDate: e.target.value})} 
-                class="w-full px-4 py-2 bg-white border border-slate-200 text-slate-800 rounded focus:outline-none focus:ring-2 focus:ring-blue-600/20 text-sm font-medium" 
-              />
-            </div>
-
-            <div class="flex flex-col">
-              <label class="text-sm font-semibold text-slate-800 mb-1">End Date</label>
-              <input 
-                type="date" 
-                value=${formData.endDate} 
-                onChange=${(e) => setFormData({...formData, endDate: e.target.value})} 
-                class="w-full px-4 py-2 bg-white border border-slate-200 text-slate-800 rounded focus:outline-none focus:ring-2 focus:ring-blue-600/20 text-sm font-medium" 
-              />
-            </div>
-
-            <div class="flex flex-col">
-              <label class="text-sm font-semibold text-slate-800 mb-1">Billing Type<span class="text-red-500">*</span></label>
-              <select 
-                value=${formData.billingType} 
-                onChange=${(e) => setFormData({...formData, billingType: e.target.value})} 
-                class="w-full px-4 py-2 bg-white border border-slate-200 text-slate-800 rounded focus:outline-none focus:ring-2 focus:ring-blue-600/20 text-sm font-medium"
-              >
-                <option value="Billable">Billable</option>
-                <option value="Non-Billable">Non-Billable</option>
-                <option value="Support">Support</option>
-                <option value="Overhead">Overhead</option>
-              </select>
-            </div>
-
-            <div class="flex flex-col">
-              <label class="text-sm font-semibold text-slate-800 mb-1">Project Type<span class="text-red-500">*</span></label>
-              <select 
-                value=${formData.projectType} 
-                onChange=${(e) => setFormData({...formData, projectType: e.target.value})} 
-                class="w-full px-4 py-2 bg-white border border-slate-200 text-slate-800 rounded focus:outline-none focus:ring-2 focus:ring-blue-600/20 text-sm font-medium"
-              >
-                <option value="CSMP">CSMP</option>
-                <option value="Fixed Price">Fixed Price</option>
-                <option value="T&M">T&M</option>
-              </select>
-            </div>
-
-            <div class="flex flex-col">
-              <label class="text-sm font-semibold text-slate-800 mb-1">Project Manager</label>
-              <select 
-                value=${formData.managerId} 
-                onChange=${(e) => setFormData({...formData, managerId: e.target.value})} 
-                class="w-full px-4 py-2 bg-white border border-slate-200 text-slate-800 rounded focus:outline-none focus:ring-2 focus:ring-blue-600/20 text-sm font-medium"
-              >
-                <option value="">Select Manager</option>
-                ${allConsultants.map(c => html`<option key=${c.id} value=${c.id}>${c.firstName} ${c.lastName}</option>`)}
-              </select>
-            </div>
-
-            <div class="flex flex-col">
-              <label class="text-sm font-semibold text-slate-800 mb-1">Acting Project Manager</label>
-              <select 
-                value=${formData.actingManagerId} 
-                onChange=${(e) => setFormData({...formData, actingManagerId: e.target.value})} 
-                class="w-full px-4 py-2 bg-white border border-slate-200 text-slate-800 rounded focus:outline-none focus:ring-2 focus:ring-blue-600/20 text-sm font-medium"
-              >
-                <option value="">Select Acting Manager</option>
-                ${allConsultants.map(c => html`<option key=${c.id} value=${c.id}>${c.firstName} ${c.lastName}</option>`)}
-              </select>
-            </div>
-
-            <div class="flex flex-col">
-              <label class="text-sm font-semibold text-slate-800 mb-1">Planned Project Effort (Hours)</label>
-              <input 
-                type="number" 
-                value=${formData.plannedEffortHours} 
-                onChange=${(e) => setFormData({...formData, plannedEffortHours: e.target.value})} 
-                placeholder="Planned Effort (Hours)" 
-                class="w-full px-4 py-2 bg-white border border-slate-200 text-slate-800 rounded focus:outline-none focus:ring-2 focus:ring-blue-600/20 text-sm font-medium" 
-              />
-            </div>
-
-            <div class="flex flex-col">
-              <label class="text-sm font-semibold text-slate-800 mb-1">Sales Order Number</label>
-              <input 
-                type="text" 
-                value=${formData.salesOrderNumber} 
-                onChange=${(e) => setFormData({...formData, salesOrderNumber: e.target.value})} 
-                placeholder="Sales Order Number" 
-                class="w-full px-4 py-2 bg-white border border-slate-200 text-slate-800 rounded focus:outline-none focus:ring-2 focus:ring-blue-600/20 text-sm font-medium" 
-              />
-            </div>
-
-            <div class="flex flex-col">
-              <label class="text-sm font-semibold text-slate-800 mb-1">Overhead Per Person Per Month (INR)</label>
-              <input 
-                type="number" 
-                value=${formData.overheadPerPersonMonth} 
-                onChange=${(e) => setFormData({...formData, overheadPerPersonMonth: e.target.value})} 
-                placeholder="Overhead Per Person Month" 
-                class="w-full px-4 py-2 bg-white border border-slate-200 text-slate-800 rounded focus:outline-none focus:ring-2 focus:ring-blue-600/20 text-sm font-medium" 
-              />
-            </div>
-
-            <div class="flex flex-col md:col-span-2">
-              <label class="text-sm font-semibold text-slate-800 mb-1">Description</label>
-              <textarea 
-                value=${formData.description} 
-                onChange=${(e) => setFormData({...formData, description: e.target.value})} 
-                placeholder="Project Description" 
-                class="w-full px-4 py-3 bg-white border border-slate-200 text-slate-800 rounded text-sm h-24 focus:outline-none resize-none focus:ring-2 focus:ring-blue-600/20"
-              ></textarea>
-            </div>
-
           </div>
 
-          <!-- Buttons -->
-          <div class="mt-8 flex justify-end space-x-3">
-            <button type="submit" class="px-5 py-2.5 bg-[#28a745] hover:bg-green-700 text-white font-bold text-sm rounded shadow flex items-center space-x-1.5 hover:shadow-md transition-all active:scale-[0.98]">
-              <span>✓ Save</span>
-            </button>
-            <button type="button" onClick=${onBack} class="px-5 py-2.5 bg-[#dc3545] hover:bg-red-700 text-white font-bold text-sm rounded shadow flex items-center space-x-1.5 hover:shadow-md transition-all active:scale-[0.98]">
-              <span>✖ Cancel</span>
-            </button>
+          <div class="bg-white border-x border-b border-slate-200 rounded-b-2xl p-8 shadow-sm flex flex-col">
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-4">
+              
+              <!-- Project ID -->
+              <div class="flex flex-col">
+                <label class="text-sm font-bold text-slate-800 mb-1">Project ID<span class="text-red-500">*</span></label>
+                <input 
+                  key="add-proj-id"
+                  type="text" 
+                  value=${formData.id} 
+                  onInput=${(e) => handleInputChange('id', e.target.value)} 
+                  placeholder="Enter Project Code" 
+                  class="w-full px-4 py-2.5 bg-white border border-slate-200 text-slate-800 rounded focus:outline-none focus:ring-2 focus:ring-blue-600/20 text-sm font-semibold" 
+                />
+                ${errors.id && html`<span class="text-red-500 text-xs mt-1 font-semibold">${errors.id}</span>`}
+              </div>
+
+              <!-- Project Name -->
+              <div class="flex flex-col">
+                <label class="text-sm font-bold text-slate-800 mb-1">Project Name<span class="text-red-500">*</span></label>
+                <input 
+                  key="add-proj-name"
+                  type="text" 
+                  value=${formData.name} 
+                  onInput=${(e) => handleInputChange('name', e.target.value)} 
+                  placeholder="Enter Project Name" 
+                  class="w-full px-4 py-2.5 bg-white border border-slate-200 text-slate-800 rounded focus:outline-none focus:ring-2 focus:ring-blue-600/20 text-sm font-semibold" 
+                />
+                ${errors.name && html`<span class="text-red-500 text-xs mt-1 font-semibold">${errors.name}</span>`}
+              </div>
+
+              <!-- Start Date -->
+              <div class="flex flex-col">
+                <label class="text-sm font-bold text-slate-800 mb-1">Start Date<span class="text-red-500">*</span></label>
+                <input 
+                  key="add-proj-start"
+                  type="date" 
+                  value=${formData.startDate} 
+                  onInput=${(e) => handleInputChange('startDate', e.target.value)} 
+                  class="w-full px-4 py-2.5 bg-white border border-slate-200 text-slate-800 rounded focus:outline-none focus:ring-2 focus:ring-blue-600/20 text-sm font-semibold" 
+                />
+                ${errors.startDate && html`<span class="text-red-500 text-xs mt-1 font-semibold">${errors.startDate}</span>`}
+              </div>
+
+              <!-- End Date -->
+              <div class="flex flex-col">
+                <label class="text-sm font-bold text-slate-800 mb-1">End Date<span class="text-red-500">*</span></label>
+                <input 
+                  key="add-proj-end"
+                  type="date" 
+                  value=${formData.endDate} 
+                  onInput=${(e) => handleInputChange('endDate', e.target.value)} 
+                  class="w-full px-4 py-2.5 bg-white border border-slate-200 text-slate-800 rounded focus:outline-none focus:ring-2 focus:ring-blue-600/20 text-sm font-semibold" 
+                />
+                ${errors.endDate && html`<span class="text-red-500 text-xs mt-1 font-semibold">${errors.endDate}</span>`}
+              </div>
+
+              <!-- Billing Type -->
+              <div class="flex flex-col">
+                <label class="text-sm font-bold text-slate-800 mb-1">Billing Type<span class="text-red-500">*</span></label>
+                <select 
+                  key="add-proj-billing"
+                  value=${formData.billingType} 
+                  onChange=${(e) => handleInputChange('billingType', e.target.value)} 
+                  class="w-full px-4 py-2.5 bg-white border border-slate-200 text-slate-800 rounded focus:outline-none focus:ring-2 focus:ring-blue-600/20 text-sm font-semibold appearance-none"
+                  style=${{ backgroundImage: 'url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 24 24\' fill=\'none\' stroke=\'%234a5568\' stroke-width=\'2\' stroke-linecap=\'round\' stroke-linejoin=\'round\'%3E%3Cpolyline points=\'6 9 12 15 18 9\'/%3E%3C/svg%3E")', backgroundPosition: 'right 1rem center', backgroundRepeat: 'no-repeat', backgroundSize: '1.25em' }}
+                >
+                  <option value="">Select Billing Type</option>
+                  <option value="Billable">Billable</option>
+                  <option value="Non-Billable">Non-Billable</option>
+                  <option value="Support">Support</option>
+                  <option value="Overhead">Overhead</option>
+                </select>
+                ${errors.billingType && html`<span class="text-red-500 text-xs mt-1 font-semibold">${errors.billingType}</span>`}
+              </div>
+
+              <!-- Type -->
+              <div class="flex flex-col">
+                <label class="text-sm font-bold text-slate-800 mb-1">Type<span class="text-red-500">*</span></label>
+                <select 
+                  key="add-proj-type"
+                  value=${formData.projectType} 
+                  onChange=${(e) => handleInputChange('projectType', e.target.value)} 
+                  class="w-full px-4 py-2.5 bg-white border border-slate-200 text-slate-800 rounded focus:outline-none focus:ring-2 focus:ring-blue-600/20 text-sm font-semibold appearance-none"
+                  style=${{ backgroundImage: 'url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 24 24\' fill=\'none\' stroke=\'%234a5568\' stroke-width=\'2\' stroke-linecap=\'round\' stroke-linejoin=\'round\'%3E%3Cpolyline points=\'6 9 12 15 18 9\'/%3E%3C/svg%3E")', backgroundPosition: 'right 1rem center', backgroundRepeat: 'no-repeat', backgroundSize: '1.25em' }}
+                >
+                  <option value="">Select Type</option>
+                  <option value="CSMP">CSMP</option>
+                  <option value="Fixed Price">Fixed Price</option>
+                  <option value="T&M">T&M</option>
+                </select>
+                ${errors.projectType && html`<span class="text-red-500 text-xs mt-1 font-semibold">${errors.projectType}</span>`}
+              </div>
+
+              <!-- Acting Manager -->
+              <div class="flex flex-col">
+                <label class="text-sm font-bold text-slate-800 mb-1">Acting Manager</label>
+                <select 
+                  key="add-proj-acting"
+                  value=${formData.actingManagerId} 
+                  onChange=${(e) => handleInputChange('actingManagerId', e.target.value)} 
+                  class="w-full px-4 py-2.5 bg-white border border-slate-200 text-slate-800 rounded focus:outline-none focus:ring-2 focus:ring-blue-600/20 text-sm font-semibold appearance-none"
+                  style=${{ backgroundImage: 'url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 24 24\' fill=\'none\' stroke=\'%234a5568\' stroke-width=\'2\' stroke-linecap=\'round\' stroke-linejoin=\'round\'%3E%3Cpolyline points=\'6 9 12 15 18 9\'/%3E%3C/svg%3E")', backgroundPosition: 'right 1rem center', backgroundRepeat: 'no-repeat', backgroundSize: '1.25em' }}
+                >
+                  <option value="">Select Acting Manager</option>
+                  ${allConsultants.map(c => html`<option key=${c.id} value=${c.id}>${c.firstName} ${c.lastName}</option>`)}
+                </select>
+              </div>
+
+              <!-- Status -->
+              <div class="flex flex-col">
+                <label class="text-sm font-bold text-slate-800 mb-1">Status<span class="text-red-500">*</span></label>
+                <select 
+                  key="add-proj-status"
+                  value=${formData.status} 
+                  onChange=${(e) => handleInputChange('status', e.target.value)} 
+                  class="w-full px-4 py-2.5 bg-white border border-slate-200 text-slate-800 rounded focus:outline-none focus:ring-2 focus:ring-blue-600/20 text-sm font-semibold appearance-none"
+                  style=${{ backgroundImage: 'url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 24 24\' fill=\'none\' stroke=\'%234a5568\' stroke-width=\'2\' stroke-linecap=\'round\' stroke-linejoin=\'round\'%3E%3Cpolyline points=\'6 9 12 15 18 9\'/%3E%3C/svg%3E")', backgroundPosition: 'right 1rem center', backgroundRepeat: 'no-repeat', backgroundSize: '1.25em' }}
+                >
+                  <option value="Active">ACTIVE</option>
+                  <option value="Inactive">INACTIVE</option>
+                  <option value="Closed">CLOSED</option>
+                  <option value="Deleted">DELETED</option>
+                </select>
+                ${errors.status && html`<span class="text-red-500 text-xs mt-1 font-semibold">${errors.status}</span>`}
+              </div>
+
+              <!-- Manager -->
+              <div class="flex flex-col">
+                <label class="text-sm font-bold text-slate-800 mb-1">Manager<span class="text-red-500">*</span></label>
+                <select 
+                  key="add-proj-manager"
+                  value=${formData.managerId} 
+                  onChange=${(e) => handleInputChange('managerId', e.target.value)} 
+                  class="w-full px-4 py-2.5 bg-white border border-slate-200 text-slate-800 rounded focus:outline-none focus:ring-2 focus:ring-blue-600/20 text-sm font-semibold appearance-none"
+                  style=${{ backgroundImage: 'url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 24 24\' fill=\'none\' stroke=\'%234a5568\' stroke-width=\'2\' stroke-linecap=\'round\' stroke-linejoin=\'round\'%3E%3Cpolyline points=\'6 9 12 15 18 9\'/%3E%3C/svg%3E")', backgroundPosition: 'right 1rem center', backgroundRepeat: 'no-repeat', backgroundSize: '1.25em' }}
+                >
+                  <option value="">Select Manager</option>
+                  ${allConsultants.map(c => html`<option key=${c.id} value=${c.id}>${c.firstName} ${c.lastName}</option>`)}
+                </select>
+                ${errors.managerId && html`<span class="text-red-500 text-xs mt-1 font-semibold">${errors.managerId}</span>`}
+              </div>
+
+              <!-- Planned Project Effort -->
+              <div class="flex flex-col">
+                <label class="text-sm font-bold text-slate-800 mb-1">Planned Project Effort</label>
+                <input 
+                  key="add-proj-planned"
+                  type="number" 
+                  value=${formData.plannedEffortHours} 
+                  onInput=${(e) => handleInputChange('plannedEffortHours', e.target.value)} 
+                  placeholder="Enter Planned Project Effort" 
+                  class="w-full px-4 py-2.5 bg-white border border-slate-200 text-slate-800 rounded focus:outline-none focus:ring-2 focus:ring-blue-600/20 text-sm font-semibold" 
+                />
+              </div>
+
+              <!-- Sales Order Number -->
+              <div class="flex flex-col">
+                <label class="text-sm font-bold text-slate-800 mb-1">Sales Order Number</label>
+                <input 
+                  key="add-proj-so"
+                  type="text" 
+                  value=${formData.salesOrderNumber} 
+                  onInput=${(e) => handleInputChange('salesOrderNumber', e.target.value)} 
+                  placeholder="Enter Sales Order Number" 
+                  class="w-full px-4 py-2.5 bg-white border border-slate-200 text-slate-800 rounded focus:outline-none focus:ring-2 focus:ring-blue-600/20 text-sm font-semibold" 
+                />
+              </div>
+
+              <!-- Overhead Per Person Per Month(INR) -->
+              <div class="flex flex-col">
+                <label class="text-sm font-bold text-slate-800 mb-1">Overhead Per Person Per Month(INR)</label>
+                <input 
+                  key="add-proj-overhead"
+                  type="number" 
+                  value=${formData.overheadPerPersonMonth} 
+                  onInput=${(e) => handleInputChange('overheadPerPersonMonth', e.target.value)} 
+                  placeholder="0" 
+                  class="w-full px-4 py-2.5 bg-white border border-slate-200 text-slate-800 rounded focus:outline-none focus:ring-2 focus:ring-blue-600/20 text-sm font-semibold" 
+                />
+              </div>
+
+              <!-- Description -->
+              <div class="flex flex-col md:col-span-2">
+                <label class="text-sm font-bold text-slate-800 mb-1">Description</label>
+                <textarea 
+                  key="add-proj-desc"
+                  value=${formData.description} 
+                  onInput=${(e) => handleInputChange('description', e.target.value)} 
+                  placeholder="Enter Description" 
+                  class="w-full px-4 py-3 bg-white border border-slate-200 text-slate-800 rounded text-sm h-24 focus:outline-none resize-none focus:ring-2 focus:ring-blue-600/20"
+                ></textarea>
+              </div>
+
+            </div>
+
+            <!-- Buttons -->
+            <div class="mt-8 flex justify-end space-x-3">
+              <button type="submit" class="px-5 py-2.5 bg-[#28a745] hover:bg-green-700 text-white font-bold text-sm rounded shadow flex items-center space-x-1.5 hover:shadow-md transition-all active:scale-[0.98]">
+                <span>✓ Save</span>
+              </button>
+              <button type="button" onClick=${onBack} class="px-5 py-2.5 bg-[#dc3545] hover:bg-red-700 text-white font-bold text-sm rounded shadow flex items-center space-x-1.5 hover:shadow-md transition-all active:scale-[0.98]">
+                <span>✖ Cancel</span>
+              </button>
+            </div>
           </div>
-        </form>
-      </div>
+        </div>
+
+      </form>
     </div>
   `;
 }
@@ -3086,6 +3228,29 @@ function ProjectDetailView({ id, token, activeRole, activeTab, setActiveTab, onB
     const mm = String(d.getMonth() + 1).padStart(2, '0');
     const yyyy = d.getFullYear();
     return `${dd}-${mm}-${yyyy}`;
+  };
+
+  const normalizeSprintStatus = (status) => {
+    if (!status) return 'NEW';
+    const s = status.trim().toUpperCase().replace(/\s+/g, '');
+    if (s === 'OPEN' || s === 'INPROGRESS' || s === 'IN PROGRESS') return 'INPROGRESS';
+    if (s === 'CLOSED') return 'CLOSED';
+    if (s === 'NEW') return 'NEW';
+    if (s === 'CANCELLED') return 'CANCELLED';
+    if (s === 'DELETED') return 'DELETED';
+    return s;
+  };
+
+  const getSprintStatusBadgeClass = (status) => {
+    const norm = normalizeSprintStatus(status);
+    switch (norm) {
+      case 'NEW': return 'bg-blue-600 text-white';
+      case 'INPROGRESS': return 'bg-[#fd7e14] text-white';
+      case 'CLOSED': return 'bg-[#28a745] text-white';
+      case 'CANCELLED': return 'bg-[#6c757d] text-white';
+      case 'DELETED': return 'bg-[#dc3545] text-white';
+      default: return 'bg-slate-100 text-slate-600';
+    }
   };
 
   const fetchProjectDetails = () => {
@@ -3550,8 +3715,8 @@ function ProjectDetailView({ id, token, activeRole, activeTab, setActiveTab, onB
                     <td class="px-6 py-5 text-slate-700 text-center align-middle">${formatDateDMY(s.startDate)}</td>
                     <td class="px-6 py-5 text-slate-700 text-center align-middle">${formatDateDMY(s.endDate)}</td>
                     <td class="px-6 py-5 text-center align-middle">
-                      <span class="${s.status.replace(/\s+/g, '').toUpperCase() === 'CLOSED' ? 'bg-[#dc3545]' : 'bg-[#28a745]'} text-white text-[10px] font-bold px-3 py-1 rounded tracking-wide uppercase">
-                        ${s.status.replace(/\s+/g, '').toUpperCase()}
+                      <span class="px-2.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider shadow-sm inline-block ${getSprintStatusBadgeClass(s.status)}">
+                        ${normalizeSprintStatus(s.status)}
                       </span>
                     </td>
                     <td class="px-6 py-5 text-center align-middle">
@@ -3708,8 +3873,12 @@ function SprintDetailView({ id, token, activeRole, activeTab, setActiveTab, onBa
     name: '',
     startDate: '',
     endDate: '',
-    status: ''
+    status: '',
+    description: '',
+    plannedEffort: '',
+    ownerId: ''
   });
+  const [consultants, setConsultants] = useState([]);
 
   // Pagination for Sprint Tasks
   const [currentPage, setCurrentPage] = useState(1);
@@ -3727,7 +3896,10 @@ function SprintDetailView({ id, token, activeRole, activeTab, setActiveTab, onBa
           name: data.name || '',
           startDate: data.startDate ? data.startDate.split('T')[0] : '',
           endDate: data.endDate ? data.endDate.split('T')[0] : '',
-          status: data.status || 'Open'
+          status: data.status || 'Open',
+          description: data.description || '',
+          plannedEffort: data.plannedEffort !== null && data.plannedEffort !== undefined ? data.plannedEffort : '',
+          ownerId: data.ownerId || ''
         });
       })
       .catch(e => console.error(e));
@@ -3743,10 +3915,17 @@ function SprintDetailView({ id, token, activeRole, activeTab, setActiveTab, onBa
       .then(res => res.json())
       .then(data => setTasks(data))
       .catch(e => console.error(e));
+
+    // Fetch consultants for owner dropdown
+    fetch(API_BASE + '/consultants', {
+      headers: { 'Authorization': 'Bearer ' + token }
+    })
+      .then(res => res.json())
+      .then(data => setConsultants(data))
+      .catch(e => console.error(e));
   }, [id, token]);
 
-  const handleSaveSprint = async (e) => {
-    e.preventDefault();
+  const handleSaveSprint = async () => {
     if (!editData.name || !editData.sprintCode) {
       showToast('Sprint Name and Sprint ID are required', 'error');
       return;
@@ -3763,7 +3942,10 @@ function SprintDetailView({ id, token, activeRole, activeTab, setActiveTab, onBa
           name: editData.name,
           startDate: editData.startDate || null,
           endDate: editData.endDate || null,
-          status: editData.status
+          status: editData.status,
+          description: editData.description,
+          plannedEffort: editData.plannedEffort,
+          ownerId: editData.ownerId
         })
       });
       const data = await res.json();
@@ -3806,6 +3988,17 @@ function SprintDetailView({ id, token, activeRole, activeTab, setActiveTab, onBa
     const mm = String(d.getMonth() + 1).padStart(2, '0');
     const yyyy = d.getFullYear();
     return `${dd}-${mm}-${yyyy}`;
+  };
+
+  const normalizeSprintStatus = (status) => {
+    if (!status) return 'NEW';
+    const s = status.trim().toUpperCase().replace(/\s+/g, '');
+    if (s === 'OPEN' || s === 'INPROGRESS' || s === 'IN PROGRESS') return 'INPROGRESS';
+    if (s === 'CLOSED') return 'CLOSED';
+    if (s === 'NEW') return 'NEW';
+    if (s === 'CANCELLED') return 'CANCELLED';
+    if (s === 'DELETED') return 'DELETED';
+    return s;
   };
 
   if (!sprint) return html`<div class="p-12 text-center text-slate-400">Loading details...</div>`;
@@ -3861,44 +4054,50 @@ function SprintDetailView({ id, token, activeRole, activeTab, setActiveTab, onBa
         
         <!-- Sprint Details Tab content card -->
         <div class="bg-white border-x border-b border-slate-200 rounded-b-2xl p-8 shadow-sm flex flex-col">
-          <form onSubmit=${handleSaveSprint}>
             <div class="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-4 select-none">
               
               <div class="flex flex-col">
                 <label class="text-sm font-bold text-slate-800 mb-1">Sprint ID<span class="text-red-500">*</span></label>
-                <input 
-                  type="text" 
-                  readOnly=${!isEditing} 
-                  disabled=${!isEditing}
-                  value=${isEditing ? editData.sprintCode : sprint.sprintCode} 
-                  onChange=${(e) => setEditData({...editData, sprintCode: e.target.value})}
-                  class=${isEditing ? "w-full px-4 py-2.5 bg-white border border-slate-200 text-slate-800 rounded text-sm focus:outline-none focus:ring-2 focus:ring-[#007bff]/20" : "w-full px-4 py-2.5 bg-[#eef2f6] border border-slate-200 text-slate-700 rounded text-sm cursor-not-allowed focus:outline-none"} 
-                />
+                ${isEditing ? html`
+                  <input 
+                    key="sprint-code-edit"
+                    type="text" 
+                    value=${editData.sprintCode} 
+                    onInput=${(e) => setEditData({...editData, sprintCode: e.target.value})}
+                    class="w-full px-4 py-2.5 bg-white border border-slate-200 text-slate-800 rounded text-sm focus:outline-none focus:ring-2 focus:ring-[#007bff]/20" 
+                  />
+                ` : html`
+                  <input key="sprint-code-view" type="text" readOnly disabled value=${sprint.sprintCode} class="w-full px-4 py-2.5 bg-[#eef2f6] border border-slate-200 text-slate-700 rounded text-sm cursor-not-allowed focus:outline-none" />
+                `}
               </div>
 
               <div class="flex flex-col">
                 <label class="text-sm font-bold text-slate-800 mb-1">Sprint Name<span class="text-red-500">*</span></label>
-                <input 
-                  type="text" 
-                  readOnly=${!isEditing} 
-                  disabled=${!isEditing}
-                  value=${isEditing ? editData.name : sprint.name} 
-                  onChange=${(e) => setEditData({...editData, name: e.target.value})}
-                  class=${isEditing ? "w-full px-4 py-2.5 bg-white border border-slate-200 text-slate-800 rounded text-sm focus:outline-none focus:ring-2 focus:ring-[#007bff]/20" : "w-full px-4 py-2.5 bg-[#eef2f6] border border-slate-200 text-slate-700 rounded text-sm cursor-not-allowed focus:outline-none"} 
-                />
+                ${isEditing ? html`
+                  <input 
+                    key="sprint-name-edit"
+                    type="text" 
+                    value=${editData.name} 
+                    onInput=${(e) => setEditData({...editData, name: e.target.value})}
+                    class="w-full px-4 py-2.5 bg-white border border-slate-200 text-slate-800 rounded text-sm focus:outline-none focus:ring-2 focus:ring-[#007bff]/20" 
+                  />
+                ` : html`
+                  <input key="sprint-name-view" type="text" readOnly disabled value=${sprint.name} class="w-full px-4 py-2.5 bg-[#eef2f6] border border-slate-200 text-slate-700 rounded text-sm cursor-not-allowed focus:outline-none" />
+                `}
               </div>
 
               <div class="flex flex-col">
                 <label class="text-sm font-bold text-slate-800 mb-1">Start Date<span class="text-red-500">*</span></label>
                 ${isEditing ? html`
                   <input
+                    key="sprint-startdate-edit"
                     type="date"
                     value=${editData.startDate}
-                    onChange=${(e) => setEditData({...editData, startDate: e.target.value})}
+                    onInput=${(e) => setEditData({...editData, startDate: e.target.value})}
                     class="w-full px-4 py-2.5 bg-white border border-slate-200 text-slate-800 rounded text-sm focus:outline-none focus:ring-2 focus:ring-[#007bff]/20"
                   />
                 ` : html`
-                  <input type="text" readOnly disabled value=${formatDate(sprint.startDate)} class="w-full px-4 py-2.5 bg-[#eef2f6] border border-slate-200 text-slate-700 rounded text-sm cursor-not-allowed focus:outline-none" />
+                  <input key="sprint-startdate-view" type="text" readOnly disabled value=${formatDate(sprint.startDate)} class="w-full px-4 py-2.5 bg-[#eef2f6] border border-slate-200 text-slate-700 rounded text-sm cursor-not-allowed focus:outline-none" />
                 `}
               </div>
 
@@ -3906,79 +4105,107 @@ function SprintDetailView({ id, token, activeRole, activeTab, setActiveTab, onBa
                 <label class="text-sm font-bold text-slate-800 mb-1">End Date<span class="text-red-500">*</span></label>
                 ${isEditing ? html`
                   <input
+                    key="sprint-enddate-edit"
                     type="date"
                     value=${editData.endDate}
-                    onChange=${(e) => setEditData({...editData, endDate: e.target.value})}
+                    onInput=${(e) => setEditData({...editData, endDate: e.target.value})}
                     class="w-full px-4 py-2.5 bg-white border border-slate-200 text-slate-800 rounded text-sm focus:outline-none focus:ring-2 focus:ring-[#007bff]/20"
                   />
                 ` : html`
-                  <input type="text" readOnly disabled value=${formatDate(sprint.endDate)} class="w-full px-4 py-2.5 bg-[#eef2f6] border border-slate-200 text-slate-700 rounded text-sm cursor-not-allowed focus:outline-none" />
+                  <input key="sprint-enddate-view" type="text" readOnly disabled value=${formatDate(sprint.endDate)} class="w-full px-4 py-2.5 bg-[#eef2f6] border border-slate-200 text-slate-700 rounded text-sm cursor-not-allowed focus:outline-none" />
                 `}
               </div>
 
               <div class="flex flex-col">
                 <label class="text-sm font-bold text-slate-800 mb-1">Owner</label>
-                <input type="text" readOnly disabled value=${ownerName} class="w-full px-4 py-2.5 bg-[#eef2f6] border border-slate-200 text-slate-700 rounded text-sm cursor-not-allowed focus:outline-none" />
+                ${isEditing ? html`
+                  <select 
+                    key="sprint-owner-edit"
+                    value=${editData.ownerId} 
+                    onChange=${(e) => setEditData({...editData, ownerId: e.target.value})}
+                    class="w-full px-4 py-2.5 bg-white border border-slate-200 text-slate-800 rounded text-sm focus:outline-none focus:ring-2 focus:ring-[#007bff]/20 appearance-none font-semibold"
+                    style=${{ backgroundImage: 'url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27 fill=%27none%27 stroke=%27%234a5568%27 stroke-width=%272%27 stroke-linecap=%27round%27 stroke-linejoin=%27round%27%3E%3Cpolyline points=%276 9 12 15 18 9%27/%3E%3C/svg%3E")', backgroundPosition: 'right 1rem center', backgroundRepeat: 'no-repeat', backgroundSize: '1.25em' }}
+                  >
+                    <option value="">Select Owner</option>
+                    ${consultants.map(c => html`<option key=${c.id} value=${c.id}>${c.firstName} ${c.lastName}</option>`)}
+                  </select>
+                ` : html`
+                  <input key="sprint-owner-view" type="text" readOnly disabled value=${sprint.owner ? sprint.owner.firstName + ' ' + sprint.owner.lastName : ownerName} class="w-full px-4 py-2.5 bg-[#eef2f6] border border-slate-200 text-slate-700 rounded text-sm cursor-not-allowed focus:outline-none" />
+                `}
               </div>
 
               <div class="flex flex-col">
                 <label class="text-sm font-bold text-slate-800 mb-1">Status<span class="text-red-500">*</span></label>
                 ${isEditing ? html`
                   <select 
+                    key="sprint-status-edit"
                     value=${editData.status} 
                     onChange=${(e) => setEditData({...editData, status: e.target.value})}
                     class="w-full px-4 py-2.5 bg-white border border-slate-200 text-slate-800 rounded text-sm focus:outline-none focus:ring-2 focus:ring-[#007bff]/20 appearance-none font-semibold"
-                    style=${{ backgroundImage: 'url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 24 24\' fill=\'none\' stroke=\'%234a5568\' stroke-width=\'2\' stroke-linecap=\'round\' stroke-linejoin=\'round\'%3E%3Cpolyline points=\'6 9 12 15 18 9\'/%3E%3C/svg%3E")', backgroundPosition: 'right 1rem center', backgroundRepeat: 'no-repeat', backgroundSize: '1.25em' }}
+                    style=${{ backgroundImage: 'url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27 fill=%27none%27 stroke=%27%234a5568%27 stroke-width=%272%27 stroke-linecap=%27round%27 stroke-linejoin=%27round%27%3E%3Cpolyline points=%276 9 12 15 18 9%27/%3E%3C/svg%3E")', backgroundPosition: 'right 1rem center', backgroundRepeat: 'no-repeat', backgroundSize: '1.25em' }}
                   >
-                    <option value="Open">Open</option>
-                    <option value="In Progress">In Progress</option>
-                    <option value="Closed">Closed</option>
+                    <option value="NEW">NEW</option>
+                    <option value="INPROGRESS">INPROGRESS</option>
+                    <option value="CLOSED">CLOSED</option>
+                    <option value="CANCELLED">CANCELLED</option>
+                    <option value="DELETED">DELETED</option>
                   </select>
                 ` : html`
-                  <select disabled class="w-full px-4 py-2.5 bg-[#eef2f6] border border-slate-200 text-slate-700 rounded text-sm cursor-not-allowed focus:outline-none appearance-none font-semibold text-slate-700" style=${{ backgroundImage: 'url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 24 24\' fill=\'none\' stroke=\'%234a5568\' stroke-width=\'2\' stroke-linecap=\'round\' stroke-linejoin=\'round\'%3E%3Cpolyline points=\'6 9 12 15 18 9\'/%3E%3C/svg%3E")', backgroundPosition: 'right 1rem center', backgroundRepeat: 'no-repeat', backgroundSize: '1.25em' }}>
-                    <option>${sprint.status.toUpperCase()}</option>
+                  <select key="sprint-status-view" disabled class="w-full px-4 py-2.5 bg-[#eef2f6] border border-slate-200 text-slate-700 rounded text-sm cursor-not-allowed focus:outline-none appearance-none font-semibold text-slate-700" style=${{ backgroundImage: 'url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27 fill=%27none%27 stroke=%27%234a5568%27 stroke-width=%272%27 stroke-linecap=%27round%27 stroke-linejoin=%27round%27%3E%3Cpolyline points=%276 9 12 15 18 9%27/%3E%3C/svg%3E")', backgroundPosition: 'right 1rem center', backgroundRepeat: 'no-repeat', backgroundSize: '1.25em' }}>
+                    <option>${normalizeSprintStatus(sprint.status)}</option>
                   </select>
                 `}
               </div>
 
               <div class="flex flex-col">
                 <label class="text-sm font-bold text-slate-800 mb-1">Planned Effort</label>
-                <input type="text" readOnly disabled placeholder="Enter Planned Effort" value="" class="w-full px-4 py-2.5 bg-[#eef2f6] border border-slate-200 text-slate-700 rounded text-sm cursor-not-allowed focus:outline-none" />
+                ${isEditing ? html`
+                  <input key="sprint-pe-edit" type="number" step="0.1" value=${editData.plannedEffort} onInput=${(e) => setEditData({...editData, plannedEffort: e.target.value})} placeholder="Enter Planned Effort" class="w-full px-4 py-2.5 bg-white border border-slate-200 text-slate-800 rounded text-sm focus:outline-none focus:ring-2 focus:ring-[#007bff]/20" />
+                ` : html`
+                  <input key="sprint-pe-view" type="text" readOnly disabled value=${sprint.plannedEffort ? sprint.plannedEffort + ' Hours' : ''} placeholder="Enter Planned Effort" class="w-full px-4 py-2.5 bg-[#eef2f6] border border-slate-200 text-slate-700 rounded text-sm cursor-not-allowed focus:outline-none" />
+                `}
               </div>
 
               <div class="flex flex-col">
                 <label class="text-sm font-bold text-slate-800 mb-1">Actual Effort</label>
-                <input type="text" readOnly disabled placeholder="Enter Actual Effort" value=${sprint.actualEffortHours ? `${sprint.actualEffortHours} Hours` : ''} class="w-full px-4 py-2.5 bg-[#eef2f6] border border-slate-200 text-slate-700 rounded text-sm cursor-not-allowed focus:outline-none" />
+                <input type="text" readOnly disabled placeholder="Enter Actual Effort" value=${sprint.actualEffortHours ? sprint.actualEffortHours + ' Hours' : ''} class="w-full px-4 py-2.5 bg-[#eef2f6] border border-slate-200 text-slate-700 rounded text-sm cursor-not-allowed focus:outline-none" />
               </div>
 
               <div class="flex flex-col md:col-span-2">
                 <label class="text-sm font-bold text-slate-800 mb-1">Description</label>
-                <textarea readOnly disabled placeholder="Enter Description" class="w-full px-4 py-3 bg-[#eef2f6] border border-slate-200 text-slate-700 rounded text-sm h-24 focus:outline-none resize-none cursor-not-allowed"></textarea>
+                ${isEditing ? html`
+                  <textarea key="sprint-desc-edit" value=${editData.description} onInput=${(e) => setEditData({...editData, description: e.target.value})} placeholder="Enter Description" class="w-full px-4 py-3 bg-white border border-slate-200 text-slate-800 rounded text-sm h-24 focus:outline-none focus:ring-2 focus:ring-[#007bff]/20 resize-none"></textarea>
+                ` : html`
+                  <textarea key="sprint-desc-view" readOnly disabled placeholder="Enter Description" value=${sprint.description || ''} class="w-full px-4 py-3 bg-[#eef2f6] border border-slate-200 text-slate-700 rounded text-sm h-24 focus:outline-none resize-none cursor-not-allowed"></textarea>
+                `}
               </div>
             </div>
 
-            <!-- Action buttons bottom right (PMO only has Edit role) -->
+            <!-- Action buttons bottom right -->
             <div class="mt-6 border-t border-slate-100 pt-5 flex justify-end space-x-3">
               ${isEditing ? html`
-                <button type="submit" class="px-5 py-2 bg-[#28a745] hover:bg-green-700 text-white font-bold text-sm rounded shadow flex items-center space-x-1 hover:shadow-md transition-all active:scale-[0.98]">
-                  <span>✓ Save</span>
-                </button>
-                <button type="button" onClick=${() => setIsEditing(false)} class="px-5 py-2 bg-[#dc3545] hover:bg-red-700 text-white font-bold text-sm rounded shadow flex items-center space-x-1 hover:shadow-md transition-all active:scale-[0.98]">
-                  <span>✗ Cancel</span>
-                </button>
-              ` : html`
-                ${activeRole === 'PMO' && html`
-                  <button type="button" onClick=${() => setIsEditing(true)} class="px-5 py-2 bg-[#007bff] hover:bg-blue-700 text-white font-bold text-sm rounded shadow flex items-center space-x-1.5 hover:shadow-md transition-all active:scale-[0.98]">
-                    <i data-lucide="edit" class="w-4 h-4"></i>
-                    <span>Edit</span>
+                <div key="sprint-edit-actions" class="flex space-x-3">
+                  <button type="button" onClick=${handleSaveSprint} class="px-5 py-2 bg-[#28a745] hover:bg-green-700 text-white font-bold text-sm rounded shadow flex items-center space-x-1 hover:shadow-md transition-all active:scale-[0.98]">
+                    <span>✓ Save</span>
                   </button>
-                `}
-                <button type="button" onClick=${onBack} class="px-5 py-2 bg-[#dc3545] hover:bg-red-700 text-white font-bold text-sm rounded shadow flex items-center space-x-1 hover:shadow-md transition-all active:scale-[0.98]">
-                  <span>✖ Cancel</span>
-                </button>
+                  <button type="button" onClick=${() => { setIsEditing(false); fetchSprintDetails(); }} class="px-5 py-2 bg-[#dc3545] hover:bg-red-700 text-white font-bold text-sm rounded shadow flex items-center space-x-1 hover:shadow-md transition-all active:scale-[0.98]">
+                    <span>✗ Cancel</span>
+                  </button>
+                </div>
+              ` : html`
+                <div key="sprint-view-actions" class="flex space-x-3">
+                  ${(activeRole === 'PMO' || activeRole === 'Manager') && html`
+                    <button type="button" onClick=${() => setIsEditing(true)} class="px-5 py-2 bg-[#007bff] hover:bg-blue-700 text-white font-bold text-sm rounded shadow flex items-center space-x-1.5 hover:shadow-md transition-all active:scale-[0.98]">
+                      <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"></path><path d="m15 5 4 4"></path></svg>
+                      <span>Edit</span>
+                    </button>
+                  `}
+                  <button type="button" onClick=${onBack} class="px-5 py-2 bg-[#dc3545] hover:bg-red-700 text-white font-bold text-sm rounded shadow flex items-center space-x-1 hover:shadow-md transition-all active:scale-[0.98]">
+                    <span>✖ Cancel</span>
+                  </button>
+                </div>
               `}
             </div>
-          </form>
         </div>
 
       ` : html`
@@ -4004,7 +4231,7 @@ function SprintDetailView({ id, token, activeRole, activeTab, setActiveTab, onBa
           <div class="flex justify-end mb-4">
             ${(activeRole === 'PMO' || activeRole === 'Manager') && html`
               <button onClick=${() => setIsAddingTask(true)} class="px-4 py-2 bg-[#007bff] hover:bg-blue-700 text-white font-bold text-xs rounded shadow flex items-center space-x-1.5 transition-all">
-                <i data-lucide="plus" class="w-4 h-4"></i>
+                <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
                 <span>Add Task</span>
               </button>
             `}
@@ -4041,7 +4268,7 @@ function SprintDetailView({ id, token, activeRole, activeTab, setActiveTab, onBa
                     </td>
                     <td class="px-6 py-5 text-center align-middle">
                       <button onClick=${() => onViewDetail('task', t.id)} class="bg-[#28a745] hover:bg-green-700 text-white p-2 rounded transition-all inline-flex items-center justify-center shadow-sm">
-                        <i data-lucide="eye" class="w-4 h-4"></i>
+                        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"></path><circle cx="12" cy="12" r="3"></circle></svg>
                       </button>
                     </td>
                   </tr>
@@ -4085,6 +4312,21 @@ function SprintDetailView({ id, token, activeRole, activeTab, setActiveTab, onBa
 // --- MODULE: SPRINTS LIST VIEW ---
 function SprintsListView({ token, activeRole, onViewDetail, openAddSprintModal }) {
   const [list, setList] = useState([]);
+  
+  // Filter States
+  const [statusFilter, setStatusFilter] = useState('ALL');
+  const [searchFilterBy, setSearchFilterBy] = useState('Search All');
+  const [searchQuery, setSearchQuery] = useState('');
+
+  // Applied Filter States
+  const [appliedStatus, setAppliedStatus] = useState('ALL');
+  const [appliedSearchBy, setAppliedSearchBy] = useState('Search All');
+  const [appliedQuery, setAppliedQuery] = useState('');
+
+  // Pagination States
+  const [itemsPerPage, setItemsPerPage] = useState(10);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [goToPageInput, setGoToPageInput] = useState('');
 
   const fetchSprints = () => {
     fetch(`${API_BASE}/sprints`, {
@@ -4099,57 +4341,269 @@ function SprintsListView({ token, activeRole, onViewDetail, openAddSprintModal }
     fetchSprints();
   }, [token]);
 
+  const formatDateDMY = (dateStr) => {
+    if (!dateStr) return '';
+    const d = new Date(dateStr);
+    if (isNaN(d.getTime())) return 'N/A';
+    const dd = String(d.getDate()).padStart(2, '0');
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const yyyy = d.getFullYear();
+    return `${dd}-${mm}-${yyyy}`;
+  };
+
+  const normalizeSprintStatus = (status) => {
+    if (!status) return 'NEW';
+    const s = status.trim().toUpperCase().replace(/\s+/g, '');
+    if (s === 'OPEN' || s === 'INPROGRESS' || s === 'IN PROGRESS') return 'INPROGRESS';
+    if (s === 'CLOSED') return 'CLOSED';
+    if (s === 'NEW') return 'NEW';
+    if (s === 'CANCELLED') return 'CANCELLED';
+    if (s === 'DELETED') return 'DELETED';
+    return s;
+  };
+
+  const handleSearch = () => {
+    setAppliedStatus(statusFilter);
+    setAppliedSearchBy(searchFilterBy);
+    setAppliedQuery(searchQuery);
+    setCurrentPage(1);
+  };
+
+  const handleReset = () => {
+    setStatusFilter('ALL');
+    setSearchFilterBy('Search All');
+    setSearchQuery('');
+    setAppliedStatus('ALL');
+    setAppliedSearchBy('Search All');
+    setAppliedQuery('');
+    setCurrentPage(1);
+    setGoToPageInput('');
+  };
+
+  const filteredList = useMemo(() => {
+    return list.filter(s => {
+      // 1. Status Filter Match
+      if (appliedStatus !== 'ALL') {
+        const norm = normalizeSprintStatus(s.status);
+        if (norm !== appliedStatus) return false;
+      }
+
+      // 2. Query Match
+      if (appliedQuery.trim() !== '') {
+        const query = appliedQuery.toLowerCase().trim();
+        const sprintIdVal = (s.sprintCode || ('S' + s.id)).toLowerCase();
+        const projectNameVal = (s.project?.id || '').toLowerCase(); // project.id represents project code/name
+        const sprintNameVal = (s.name || '').toLowerCase();
+        const startDateVal = formatDateDMY(s.startDate).toLowerCase();
+        const endDateVal = formatDateDMY(s.endDate).toLowerCase();
+        const statusVal = normalizeSprintStatus(s.status).toLowerCase();
+
+        switch (appliedSearchBy) {
+          case 'Sprint ID':
+            return sprintIdVal.includes(query);
+          case 'Project Name':
+            return projectNameVal.includes(query);
+          case 'Sprint Name':
+            return sprintNameVal.includes(query);
+          case 'Start Date':
+            return startDateVal.includes(query);
+          case 'End Date':
+            return endDateVal.includes(query);
+          case 'Status':
+            return statusVal.includes(query);
+          case 'Search All':
+          default:
+            return sprintIdVal.includes(query) ||
+                   projectNameVal.includes(query) ||
+                   sprintNameVal.includes(query) ||
+                   startDateVal.includes(query) ||
+                   endDateVal.includes(query) ||
+                   statusVal.includes(query);
+        }
+      }
+      return true;
+    });
+  }, [list, appliedStatus, appliedSearchBy, appliedQuery]);
+
+  const totalPages = Math.ceil(filteredList.length / itemsPerPage) || 1;
+  const activePage = Math.min(currentPage, totalPages);
+
+  const paginatedList = useMemo(() => {
+    const start = (activePage - 1) * itemsPerPage;
+    return filteredList.slice(start, start + itemsPerPage);
+  }, [filteredList, activePage, itemsPerPage]);
+
+  const renderStatusBadge = (status) => {
+    const norm = normalizeSprintStatus(status);
+    let classes = '';
+    switch (norm) {
+      case 'NEW':
+        classes = 'bg-blue-600 text-white';
+        break;
+      case 'INPROGRESS':
+        classes = 'bg-[#fd7e14] text-white';
+        break;
+      case 'CLOSED':
+        classes = 'bg-[#28a745] text-white';
+        break;
+      case 'CANCELLED':
+        classes = 'bg-[#6c757d] text-white';
+        break;
+      case 'DELETED':
+        classes = 'bg-[#dc3545] text-white';
+        break;
+      default:
+        classes = 'bg-slate-100 text-slate-600';
+    }
+    return html`
+      <span class="px-2.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider shadow-sm inline-block ${classes}">
+        ${norm}
+      </span>
+    `;
+  };
+
   return html`
-    <div class="space-y-6 select-none">
-      ${activeRole === 'Manager' && html`
-        <div class="flex justify-end">
-          <button onClick=${openAddSprintModal} class="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-lg shadow text-xs flex items-center space-x-1.5 active:scale-[0.98]">
+    <div class="space-y-4 select-none">
+      
+      <!-- Top header + Add button -->
+      <div class="flex justify-between items-center mb-2">
+        <h1 class="text-2xl font-bold text-slate-800 font-outfit">List of Sprints</h1>
+        ${activeRole === 'Manager' && html`
+          <button onClick=${openAddSprintModal} class="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-lg shadow text-xs flex items-center space-x-1.5 active:scale-[0.98]">
             <i data-lucide="plus" class="w-4 h-4"></i>
             <span>Add Sprint</span>
           </button>
-        </div>
-      `}
+        `}
+      </div>
 
-      <div class="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm flex flex-col">
+      <!-- Filters Bar -->
+      <div class="bg-[#f8f9fa] border border-slate-200 rounded-xl p-4 flex flex-wrap items-center gap-4 text-xs font-bold text-slate-700 select-none">
+        <div class="flex items-center space-x-2">
+          <span>Status</span>
+          <select value=${statusFilter} onChange=${e => setStatusFilter(e.target.value)} class="bg-white border border-slate-300 rounded-md px-3 py-2 text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 font-semibold appearance-none pr-8 relative" style=${{ backgroundImage: 'url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 24 24\' fill=\'none\' stroke=\'%234a5568\' stroke-width=\'2\' stroke-linecap=\'round\' stroke-linejoin=\'round\'%3E%3Cpolyline points=\'6 9 12 15 18 9\'/%3E%3C/svg%3E")', backgroundPosition: 'right 0.5rem center', backgroundRepeat: 'no-repeat', backgroundSize: '1.2em' }}>
+            <option value="ALL">ALL</option>
+            <option value="NEW">NEW</option>
+            <option value="INPROGRESS">INPROGRESS</option>
+            <option value="CLOSED">CLOSED</option>
+            <option value="CANCELLED">CANCELLED</option>
+            <option value="DELETED">DELETED</option>
+          </select>
+        </div>
+
+        <div class="flex items-center space-x-2">
+          <span>Search Filter By</span>
+          <select value=${searchFilterBy} onChange=${e => setSearchFilterBy(e.target.value)} class="bg-white border border-slate-300 rounded-md px-3 py-2 text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 font-semibold appearance-none pr-8" style=${{ backgroundImage: 'url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 24 24\' fill=\'none\' stroke=\'%234a5568\' stroke-width=\'2\' stroke-linecap=\'round\' stroke-linejoin=\'round\'%3E%3Cpolyline points=\'6 9 12 15 18 9\'/%3E%3C/svg%3E")', backgroundPosition: 'right 0.5rem center', backgroundRepeat: 'no-repeat', backgroundSize: '1.2em' }}>
+            <option value="Search All">Search All</option>
+            <option value="Sprint ID">Sprint ID</option>
+            <option value="Project Name">Project Name</option>
+            <option value="Sprint Name">Sprint Name</option>
+            <option value="Start Date">Start Date</option>
+            <option value="End Date">End Date</option>
+            <option value="Status">Status</option>
+          </select>
+        </div>
+
+        <div class="flex-1 min-w-[150px]">
+          <input type="text" value=${searchQuery} onChange=${e => setSearchQuery(e.target.value)} onKeyDown=${e => { if (e.key === 'Enter') handleSearch(); }} placeholder="Search" class="w-full bg-white border border-slate-300 rounded-md px-3 py-2 text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 font-medium" />
+        </div>
+
+        <div class="flex items-center space-x-2">
+          <button onClick=${handleSearch} class="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-lg shadow text-xs flex items-center space-x-1.5 active:scale-[0.98]">
+            <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" class="w-3.5 h-3.5"><circle cx="11" cy="11" r="8"></circle><path d="m21 21-4.3-4.3"></path></svg>
+            <span>Search</span>
+          </button>
+          <button onClick=${handleReset} class="px-4 py-2.5 bg-[#ffc107] hover:bg-yellow-500 text-white font-bold rounded-lg shadow text-xs flex items-center space-x-1.5 active:scale-[0.98]">
+            <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" class="w-3.5 h-3.5"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"></path><path d="M21 3v5h-5"></path><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"></path><path d="M3 21v-5h5"></path></svg>
+            <span>Reset</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Table View -->
+      <div class="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-sm flex flex-col">
         <div class="overflow-x-auto">
-          <table class="w-full text-left border-collapse">
+          <table class="w-full text-left border-collapse text-xs">
             <thead>
-              <tr class="bg-slate-100 border-b border-slate-200 text-xs font-bold text-slate-500 uppercase tracking-wide">
+              <tr class="bg-slate-50 border-b border-slate-200 text-slate-800 font-bold uppercase tracking-wider">
                 <th class="px-6 py-4">Sprint ID</th>
-                <th class="px-6 py-4">Sprint Name</th>
                 <th class="px-6 py-4">Project Name</th>
+                <th class="px-6 py-4">Sprint Name</th>
                 <th class="px-6 py-4">Start Date</th>
                 <th class="px-6 py-4">End Date</th>
                 <th class="px-6 py-4">Status</th>
-                <th class="px-6 py-4 text-center">Action</th>
+                <th class="px-6 py-4">Actions</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-slate-100">
-              ${list.length === 0 ? html`
+              ${paginatedList.length === 0 ? html`
                 <tr>
-                  <td colSpan="7" class="p-8 text-center text-sm text-slate-400 font-medium">No sprints defined</td>
+                  <td colSpan="7" class="p-8 text-center text-sm text-slate-400 font-medium bg-white">No sprints match the criteria</td>
                 </tr>
-              ` : list.map((s, index) => html`
-                <tr key=${s.id} class="text-sm font-medium hover:bg-slate-50 transition-all ${index % 2 === 0 ? 'bg-slate-50/20' : 'bg-white'}">
+              ` : paginatedList.map((s, index) => html`
+                <tr key=${s.id} class="text-slate-700 hover:bg-slate-50 transition-all font-semibold ${index % 2 === 0 ? 'bg-[#f8f9fa]' : 'bg-white'}">
                   <td class="px-6 py-4 font-bold text-slate-800">${s.sprintCode || 'S' + s.id}</td>
-                  <td class="px-6 py-4 font-semibold text-slate-700">${s.name}</td>
-                  <td class="px-6 py-4 text-slate-600">${s.project.name}</td>
-                  <td class="px-6 py-4 text-slate-500">${s.startDate ? new Date(s.startDate).toISOString().split('T')[0] : 'N/A'}</td>
-                  <td class="px-6 py-4 text-slate-500">${s.endDate ? new Date(s.endDate).toISOString().split('T')[0] : 'N/A'}</td>
+                  <td class="px-6 py-4 text-slate-800">${s.project?.id || 'N/A'}</td>
+                  <td class="px-6 py-4 font-medium text-slate-600">${s.name}</td>
+                  <td class="px-6 py-4 text-slate-500">${formatDateDMY(s.startDate)}</td>
+                  <td class="px-6 py-4 text-slate-500">${formatDateDMY(s.endDate)}</td>
+                  <td class="px-6 py-4">${renderStatusBadge(s.status)}</td>
                   <td class="px-6 py-4">
-                    <span class="px-2.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider ${s.status === 'In Progress' ? 'bg-yellow-100 text-yellow-700' : s.status === 'Closed' ? 'bg-red-100 text-red-700' : 'bg-slate-100 text-slate-600'}">
-                      ${s.status}
-                    </span>
-                  </td>
-                  <td class="px-6 py-4 text-center">
                     <button onClick=${() => onViewDetail('sprint', s.id)} class="bg-[#28a745] hover:bg-green-700 text-white p-2 rounded transition-all inline-flex items-center justify-center shadow-sm" title="View Sprint">
-                      <i data-lucide="eye" class="w-4 h-4"></i>
+                      <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"></path><circle cx="12" cy="12" r="3"></circle></svg>
                     </button>
                   </td>
                 </tr>
               `)}
             </tbody>
           </table>
+        </div>
+
+        <!-- Pagination Footer -->
+        <div class="px-6 py-4 border-t border-slate-200 bg-white flex flex-wrap items-center justify-between gap-4 select-none text-[11px] font-semibold text-slate-500">
+          <div></div>
+          <div class="flex items-center space-x-4">
+            <div class="flex items-center space-x-1.5">
+              <span>Show rows:</span>
+              <select value=${itemsPerPage} onChange=${e => { setItemsPerPage(parseInt(e.target.value)); setCurrentPage(1); }} class="bg-white border border-slate-300 rounded px-2 py-1 focus:outline-none">
+                <option value="10">10</option>
+                <option value="25">25</option>
+                <option value="50">50</option>
+                <option value="100">100</option>
+              </select>
+            </div>
+            <div class="flex items-center space-x-1.5">
+              <span>Go to:</span>
+              <input type="number" min="1" max=${totalPages} value=${goToPageInput} onInput=${e => setGoToPageInput(e.target.value)} onKeyDown=${e => { if (e.key === 'Enter') { const p = parseInt(goToPageInput); if (p >= 1 && p <= totalPages) setCurrentPage(p); } }} class="w-12 bg-white border border-slate-300 rounded px-2 py-1 text-center focus:outline-none font-bold" />
+            </div>
+            <div>
+              Showing ${filteredList.length === 0 ? 0 : (activePage - 1) * itemsPerPage + 1} - ${Math.min(activePage * itemsPerPage, filteredList.length)} of ${filteredList.length}
+            </div>
+            <div class="flex items-center space-x-1 font-bold">
+              <button onClick=${() => setCurrentPage(1)} disabled=${activePage === 1} class="px-3 py-1.5 border border-slate-200 rounded text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:hover:bg-transparent">First</button>
+              <button onClick=${() => setCurrentPage(prev => Math.max(prev - 1, 1))} disabled=${activePage === 1} class="px-3 py-1.5 border border-slate-200 rounded text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:hover:bg-transparent">Previous</button>
+              
+              <!-- Page Buttons -->
+              ${Array.from({ length: Math.min(5, totalPages) }, (_, i) => {
+                let pageNum = activePage;
+                if (activePage <= 3) {
+                  pageNum = i + 1;
+                } else if (activePage >= totalPages - 2) {
+                  pageNum = totalPages - 4 + i;
+                } else {
+                  pageNum = activePage - 2 + i;
+                }
+                if (pageNum < 1 || pageNum > totalPages) return null;
+                return pageNum;
+              }).filter(Boolean).map(pageNum => html`
+                <button key=${pageNum} onClick=${() => setCurrentPage(pageNum)} class="px-3 py-1.5 border rounded ${activePage === pageNum ? 'bg-blue-600 text-white border-blue-600' : 'border-slate-200 text-slate-600 hover:bg-slate-50'}">
+                  ${pageNum}
+                </button>
+              `)}
+
+              <button onClick=${() => setCurrentPage(prev => Math.min(prev + 1, totalPages))} disabled=${activePage === totalPages} class="px-3 py-1.5 border border-slate-200 rounded text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:hover:bg-transparent">Next</button>
+              <button onClick=${() => setCurrentPage(totalPages)} disabled=${activePage === totalPages} class="px-3 py-1.5 border border-slate-200 rounded text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:hover:bg-transparent">Last</button>
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -4374,6 +4828,9 @@ function AddTaskForm({ token, onBack, onSuccess, showToast, prefilledCustomer, p
                   <option value="TO DO">TO DO</option>
                   <option value="IN PROGRESS">IN PROGRESS</option>
                   <option value="DONE">DONE</option>
+                  <option value="CANCELLED">CANCELLED</option>
+                  <option value="HOLD">HOLD</option>
+                  <option value="DELETE">DELETE</option>
                 </select>
               </div>
               <div>
@@ -4406,6 +4863,21 @@ function TasksListView({ token, activeRole, onViewDetail, openAddTaskModal, show
   const [list, setList] = useState([]);
   const [isAddingTask, setIsAddingTask] = useState(false);
 
+  // Filter States
+  const [statusFilter, setStatusFilter] = useState('ALL');
+  const [searchFilterBy, setSearchFilterBy] = useState('Search All');
+  const [searchQuery, setSearchQuery] = useState('');
+
+  // Applied Filter States
+  const [appliedStatus, setAppliedStatus] = useState('ALL');
+  const [appliedSearchBy, setAppliedSearchBy] = useState('Search All');
+  const [appliedQuery, setAppliedQuery] = useState('');
+
+  // Pagination States
+  const [itemsPerPage, setItemsPerPage] = useState(10);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [goToPageInput, setGoToPageInput] = useState('');
+
   const fetchTasks = () => {
     fetch(`${API_BASE}/tasks`, {
       headers: { 'Authorization': `Bearer ${token}` }
@@ -4419,60 +4891,229 @@ function TasksListView({ token, activeRole, onViewDetail, openAddTaskModal, show
     fetchTasks();
   }, [token]);
 
+  const formatDateDMY = (dateStr) => {
+    if (!dateStr) return '';
+    const d = new Date(dateStr);
+    if (isNaN(d.getTime())) return 'N/A';
+    const dd = String(d.getDate()).padStart(2, '0');
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const yyyy = d.getFullYear();
+    return `${dd}-${mm}-${yyyy}`;
+  };
+
+  const normalizeTaskStatus = (status) => {
+    if (!status) return 'TO DO';
+    return status.trim().toUpperCase();
+  };
+
+  const handleSearch = () => {
+    setAppliedStatus(statusFilter);
+    setAppliedSearchBy(searchFilterBy);
+    setAppliedQuery(searchQuery);
+    setCurrentPage(1);
+  };
+
+  const handleReset = () => {
+    setStatusFilter('ALL');
+    setSearchFilterBy('Search All');
+    setSearchQuery('');
+    setAppliedStatus('ALL');
+    setAppliedSearchBy('Search All');
+    setAppliedQuery('');
+    setCurrentPage(1);
+    setGoToPageInput('');
+  };
+
+  const filteredList = useMemo(() => {
+    return list.filter(t => {
+      // 1. Status Filter Match
+      if (appliedStatus !== 'ALL') {
+        const norm = normalizeTaskStatus(t.status);
+        if (norm !== appliedStatus) return false;
+      }
+
+      // 2. Query Match
+      if (appliedQuery.trim() !== '') {
+        const query = appliedQuery.toLowerCase().trim();
+        const taskIdVal = (t.taskCode || ('P' + t.id)).toLowerCase();
+        const projectNameVal = (t.projectName || '').toLowerCase(); // Project ID/code
+        const sprintNameVal = (t.sprintName || '').toLowerCase();
+        const taskNameVal = (t.name || '').toLowerCase();
+        const startDateVal = formatDateDMY(t.startDate).toLowerCase();
+        const endDateVal = formatDateDMY(t.endDate).toLowerCase();
+        const statusVal = normalizeTaskStatus(t.status).toLowerCase();
+
+        switch (appliedSearchBy) {
+          case 'Task ID':
+            return taskIdVal.includes(query);
+          case 'Project Name':
+            return projectNameVal.includes(query);
+          case 'Sprint':
+            return sprintNameVal.includes(query);
+          case 'Task Name':
+            return taskNameVal.includes(query);
+          case 'Start Date':
+            return startDateVal.includes(query);
+          case 'End Date':
+            return endDateVal.includes(query);
+          case 'Task Status':
+            return statusVal.includes(query);
+          case 'Search All':
+          default:
+            return taskIdVal.includes(query) ||
+                   projectNameVal.includes(query) ||
+                   sprintNameVal.includes(query) ||
+                   taskNameVal.includes(query) ||
+                   startDateVal.includes(query) ||
+                   endDateVal.includes(query) ||
+                   statusVal.includes(query);
+        }
+      }
+      return true;
+    });
+  }, [list, appliedStatus, appliedSearchBy, appliedQuery]);
+
+  const totalPages = Math.ceil(filteredList.length / itemsPerPage) || 1;
+  const activePage = Math.min(currentPage, totalPages);
+
+  const paginatedList = useMemo(() => {
+    const start = (activePage - 1) * itemsPerPage;
+    return filteredList.slice(start, start + itemsPerPage);
+  }, [filteredList, activePage, itemsPerPage]);
+
+  const renderStatusBadge = (status) => {
+    const norm = normalizeTaskStatus(status);
+    let classes = '';
+    switch (norm) {
+      case 'TO DO':
+        classes = 'bg-blue-600 text-white';
+        break;
+      case 'IN PROGRESS':
+        classes = 'bg-[#ff9f00] text-white';
+        break;
+      case 'DONE':
+        classes = 'bg-[#28a745] text-white';
+        break;
+      case 'CANCELLED':
+        classes = 'bg-[#dc3545] text-white';
+        break;
+      case 'HOLD':
+        classes = 'bg-[#ffc107] text-slate-800';
+        break;
+      case 'DELETE':
+        classes = 'bg-[#bd2130] text-white';
+        break;
+      default:
+        classes = 'bg-slate-100 text-slate-600';
+    }
+    return html`
+      <span class="px-2.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider shadow-sm inline-block ${classes}">
+        ${norm}
+      </span>
+    `;
+  };
+
   if (isAddingTask) {
     return html`<${AddTaskForm} token=${token} onBack=${() => setIsAddingTask(false)} onSuccess=${() => { setIsAddingTask(false); fetchTasks(); }} showToast=${showToast} />`;
   }
 
   return html`
-    <div class="space-y-6 select-none">
-      ${(activeRole === 'Manager' || activeRole === 'PMO') && html`
-        <div class="flex justify-end">
-          <button onClick=${() => setIsAddingTask(true)} class="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-lg shadow text-xs flex items-center space-x-1.5 active:scale-[0.98]">
-            <i data-lucide="plus" class="w-4 h-4"></i>
-            <span>Add Task</span>
-          </button>
+    <div class="space-y-4 select-none">
+      
+      <!-- Top header -->
+      <div class="flex justify-between items-center mb-2">
+        <h1 class="text-2xl font-bold text-slate-800 font-outfit">List of Tasks</h1>
+      </div>
+
+      <!-- Filters Bar -->
+      <div class="bg-[#f8f9fa] border border-slate-200 rounded-xl p-4 flex flex-wrap items-center justify-between gap-4 text-xs font-bold text-slate-700 select-none shadow-sm">
+        <div class="flex flex-wrap items-center gap-4">
+          <div class="flex items-center space-x-2">
+            <span>Status</span>
+            <select value=${statusFilter} onChange=${e => setStatusFilter(e.target.value)} class="bg-white border border-slate-300 rounded-md px-3 py-2 text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 font-semibold appearance-none pr-8 relative" style=${{ backgroundImage: 'url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 24 24\' fill=\'none\' stroke=\'%234a5568\' stroke-width=\'2\' stroke-linecap=\'round\' stroke-linejoin=\'round\'%3E%3Cpolyline points=\'6 9 12 15 18 9\'/%3E%3C/svg%3E")', backgroundPosition: 'right 0.5rem center', backgroundRepeat: 'no-repeat', backgroundSize: '1.2em' }}>
+              <option value="ALL">All</option>
+              <option value="TO DO">TO DO</option>
+              <option value="IN PROGRESS">IN PROGRESS</option>
+              <option value="DONE">DONE</option>
+              <option value="CANCELLED">CANCELLED</option>
+              <option value="HOLD">HOLD</option>
+              <option value="DELETE">DELETE</option>
+            </select>
+          </div>
+
+          <div class="flex items-center space-x-2">
+            <span>Search Filter By</span>
+            <select value=${searchFilterBy} onChange=${e => setSearchFilterBy(e.target.value)} class="bg-white border border-slate-300 rounded-md px-3 py-2 text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 font-semibold appearance-none pr-8" style=${{ backgroundImage: 'url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 24 24\' fill=\'none\' stroke=\'%234a5568\' stroke-width=\'2\' stroke-linecap=\'round\' stroke-linejoin=\'round\'%3E%3Cpolyline points=\'6 9 12 15 18 9\'/%3E%3C/svg%3E")', backgroundPosition: 'right 0.5rem center', backgroundRepeat: 'no-repeat', backgroundSize: '1.2em' }}>
+              <option value="Search All">Search All</option>
+              <option value="Task ID">Task ID</option>
+              <option value="Project Name">Project Name</option>
+              <option value="Sprint">Sprint</option>
+              <option value="Task Name">Task Name</option>
+              <option value="Start Date">Start Date</option>
+              <option value="End Date">End Date</option>
+              <option value="Task Status">Task Status</option>
+            </select>
+          </div>
+
+          <div class="w-48">
+            <input type="text" value=${searchQuery} onChange=${e => setSearchQuery(e.target.value)} onKeyDown=${e => { if (e.key === 'Enter') handleSearch(); }} placeholder="Search" class="w-full bg-white border border-slate-300 rounded-md px-3 py-2 text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 font-medium" />
+          </div>
+
+          <div class="flex items-center space-x-2">
+            <button onClick=${handleSearch} class="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-lg shadow text-xs flex items-center space-x-1.5 active:scale-[0.98]">
+              <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" class="w-3.5 h-3.5"><circle cx="11" cy="11" r="8"></circle><path d="m21 21-4.3-4.3"></path></svg>
+              <span>Search</span>
+            </button>
+            <button onClick=${handleReset} class="px-4 py-2.5 bg-[#ffc107] hover:bg-yellow-500 text-white font-bold rounded-lg shadow text-xs flex items-center space-x-1.5 active:scale-[0.98]">
+              <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" class="w-3.5 h-3.5"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"></path><path d="M21 3v5h-5"></path><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"></path><path d="M3 21v-5h5"></path></svg>
+              <span>Reset</span>
+            </button>
+          </div>
         </div>
-      `}
 
+        <div>
+          ${(activeRole === 'Manager' || activeRole === 'PMO') && html`
+            <button onClick=${() => setIsAddingTask(true)} class="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-lg shadow text-xs flex items-center space-x-1.5 active:scale-[0.98]">
+              <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><line x1="19" x2="19" y1="8" y2="14"></line><line x1="22" x2="16" y1="11" y2="11"></line></svg>
+              <span>Add Task</span>
+            </button>
+          `}
+        </div>
+      </div>
 
-      <div class="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm flex flex-col">
+      <!-- Table View -->
+      <div class="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-sm flex flex-col">
         <div class="overflow-x-auto">
-          <table class="w-full text-left border-collapse">
+          <table class="w-full text-left border-collapse text-xs">
             <thead>
-              <tr class="bg-slate-100 border-b border-slate-200 text-xs font-bold text-slate-500 uppercase tracking-wide">
+              <tr class="bg-slate-50 border-b border-slate-200 text-slate-800 font-bold uppercase tracking-wider">
                 <th class="px-6 py-4">Task ID</th>
-                <th class="px-6 py-4">Task Name</th>
                 <th class="px-6 py-4">Project Name</th>
-                <th class="px-6 py-4">Sprint Name</th>
-                <th class="px-6 py-4">Assignee</th>
-                <th class="px-6 py-4">Timeline</th>
-                <th class="px-6 py-4">Status</th>
-                <th class="px-6 py-4 text-center">Action</th>
+                <th class="px-6 py-4">Sprint</th>
+                <th class="px-6 py-4">Task Name</th>
+                <th class="px-6 py-4">Start Date</th>
+                <th class="px-6 py-4">End Date</th>
+                <th class="px-6 py-4">Task Status</th>
+                <th class="px-6 py-4">Actions</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-slate-100">
-              ${list.length === 0 ? html`
+              ${paginatedList.length === 0 ? html`
                 <tr>
-                  <td colSpan="8" class="p-8 text-center text-sm text-slate-400 font-medium">No tasks defined</td>
+                  <td colSpan="8" class="p-8 text-center text-sm text-slate-400 font-medium bg-white">No tasks match the criteria</td>
                 </tr>
-              ` : list.map((t, index) => html`
-                <tr key=${t.id} class="text-sm font-medium hover:bg-slate-50 transition-all ${index % 2 === 0 ? 'bg-slate-50/20' : 'bg-white'}">
-                  <td class="px-6 py-4 font-bold text-slate-800">${t.taskCode || `T${t.id}`}</td>
-                  <td class="px-6 py-4 font-semibold text-slate-700">${t.name}</td>
-                  <td class="px-6 py-4 text-slate-600">${t.projectName}</td>
+              ` : paginatedList.map((t, index) => html`
+                <tr key=${t.id} class="text-slate-700 hover:bg-slate-50 transition-all font-semibold ${index % 2 === 0 ? 'bg-[#f8f9fa]' : 'bg-white'}">
+                  <td class="px-6 py-4 font-bold text-slate-800">${t.taskCode || 'P' + t.id}</td>
+                  <td class="px-6 py-4 text-slate-800">${t.projectName}</td>
                   <td class="px-6 py-4 text-slate-600">${t.sprintName}</td>
-                  <td class="px-6 py-4 text-slate-600 font-semibold">${t.assignedName}</td>
-                  <td class="px-6 py-4 text-xs text-slate-500 font-medium">
-                    ${t.startDate ? new Date(t.startDate).toLocaleDateString() : 'N/A'} - ${t.endDate ? new Date(t.endDate).toLocaleDateString() : 'N/A'}
-                  </td>
+                  <td class="px-6 py-4 font-medium text-slate-800">${t.name}</td>
+                  <td class="px-6 py-4 text-slate-500">${formatDateDMY(t.startDate)}</td>
+                  <td class="px-6 py-4 text-slate-500">${formatDateDMY(t.endDate)}</td>
+                  <td class="px-6 py-4">${renderStatusBadge(t.status)}</td>
                   <td class="px-6 py-4">
-                    <span class="px-2.5 py-1 rounded text-[10px] font-bold ${t.status === 'TO DO' ? 'bg-slate-100 text-slate-600' : t.status === 'IN PROGRESS' ? 'bg-yellow-100 text-yellow-700' : 'bg-green-100 text-green-700'}">
-                      ${t.status}
-                    </span>
-                  </td>
-                  <td class="px-6 py-4 text-center">
-                    <button onClick=${() => onViewDetail('task', t.id)} class=${CSS_BTN_EYE}>
-                      <i data-lucide="eye" class="w-4 h-4"></i>
+                    <button onClick=${() => onViewDetail('task', t.id)} class="bg-[#28a745] hover:bg-green-700 text-white p-2 rounded transition-all inline-flex items-center justify-center shadow-sm" title="View Task">
+                      <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"></path><circle cx="12" cy="12" r="3"></circle></svg>
                     </button>
                   </td>
                 </tr>
@@ -4480,6 +5121,55 @@ function TasksListView({ token, activeRole, onViewDetail, openAddTaskModal, show
             </tbody>
           </table>
         </div>
+
+        <!-- Pagination Footer -->
+        <div class="px-6 py-4 border-t border-slate-200 bg-white flex flex-wrap items-center justify-between gap-4 select-none text-[11px] font-semibold text-slate-500">
+          <div></div>
+          <div class="flex items-center space-x-4">
+            <div class="flex items-center space-x-1.5">
+              <span>Show rows:</span>
+              <select value=${itemsPerPage} onChange=${e => { setItemsPerPage(parseInt(e.target.value)); setCurrentPage(1); }} class="bg-white border border-slate-300 rounded px-2 py-1 focus:outline-none">
+                <option value="10">10</option>
+                <option value="25">25</option>
+                <option value="50">50</option>
+                <option value="100">100</option>
+              </select>
+            </div>
+            <div class="flex items-center space-x-1.5">
+              <span>Go to:</span>
+              <input type="number" min="1" max=${totalPages} value=${goToPageInput} onInput=${e => setGoToPageInput(e.target.value)} onKeyDown=${e => { if (e.key === 'Enter') { const p = parseInt(goToPageInput); if (p >= 1 && p <= totalPages) setCurrentPage(p); } }} class="w-12 bg-white border border-slate-300 rounded px-2 py-1 text-center focus:outline-none font-bold" />
+            </div>
+            <div>
+              Showing ${filteredList.length === 0 ? 0 : (activePage - 1) * itemsPerPage + 1} - ${Math.min(activePage * itemsPerPage, filteredList.length)} of ${filteredList.length}
+            </div>
+            <div class="flex items-center space-x-1 font-bold">
+              <button onClick=${() => setCurrentPage(1)} disabled=${activePage === 1} class="px-3 py-1.5 border border-slate-200 rounded text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:hover:bg-transparent">First</button>
+              <button onClick=${() => setCurrentPage(prev => Math.max(prev - 1, 1))} disabled=${activePage === 1} class="px-3 py-1.5 border border-slate-200 rounded text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:hover:bg-transparent">Previous</button>
+              
+              <!-- Page Buttons -->
+              ${Array.from({ length: Math.min(5, totalPages) }, (_, i) => {
+                let pageNum = activePage;
+                if (activePage <= 3) {
+                  pageNum = i + 1;
+                } else if (activePage >= totalPages - 2) {
+                  pageNum = totalPages - 4 + i;
+                } else {
+                  pageNum = activePage - 2 + i;
+                }
+                if (pageNum < 1 || pageNum > totalPages) return null;
+                return pageNum;
+              }).filter(Boolean).map(pageNum => html`
+                <button key=${pageNum} onClick=${() => setCurrentPage(pageNum)} class="px-3 py-1.5 border rounded ${activePage === pageNum ? 'bg-blue-600 text-white border-blue-600' : 'border-slate-200 text-slate-600 hover:bg-slate-50'}">
+                  ${pageNum}
+                </button>
+              `)}
+
+              <button onClick=${() => setCurrentPage(prev => Math.min(prev + 1, totalPages))} disabled=${activePage === totalPages} class="px-3 py-1.5 border border-slate-200 rounded text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:hover:bg-transparent">Next</button>
+              <button onClick=${() => setCurrentPage(totalPages)} disabled=${activePage === totalPages} class="px-3 py-1.5 border border-slate-200 rounded text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:hover:bg-transparent">Last</button>
+            </div>
+          </div>
+        </div>
+
       </div>
     </div>
   `;
@@ -5054,6 +5744,9 @@ function TaskDetailView({ id, token, activeRole, onBack, showToast, setShowLogTi
                         <option value="TO DO">TO DO</option>
                         <option value="IN PROGRESS">IN PROGRESS</option>
                         <option value="DONE">DONE</option>
+                        <option value="CANCELLED">CANCELLED</option>
+                        <option value="HOLD">HOLD</option>
+                        <option value="DELETE">DELETE</option>
                       </select>
                     </div>
                   ` : html`
@@ -5292,7 +5985,8 @@ function ProfileView({ token, onUpdateUser, showToast }) {
     department: '',
     designation: '',
     mobile: '',
-    profileImage: ''
+    profileImage: '',
+    roles: []
   });
 
   // Password change state
@@ -5306,15 +6000,17 @@ function ProfileView({ token, onUpdateUser, showToast }) {
 
   const fetchProfile = () => {
     const user = JSON.parse(localStorage.getItem('pp_user'));
-    if (user && user.consultant) {
+    if (user) {
       setProfile(user);
+      const consultant = user.consultant || {};
       setEditData({
-        firstName: user.consultant.firstName || '',
-        lastName: user.consultant.lastName || '',
-        department: user.consultant.department || '',
-        designation: user.consultant.designation || '',
-        mobile: user.consultant.mobile || '',
-        profileImage: user.consultant.profileImage || ''
+        firstName: consultant.firstName || '',
+        lastName: consultant.lastName || '',
+        department: consultant.department || '',
+        designation: consultant.designation || '',
+        mobile: consultant.mobile || '',
+        profileImage: consultant.profileImage || '',
+        roles: user.roles || []
       });
     }
   };
@@ -5327,16 +6023,40 @@ function ProfileView({ token, onUpdateUser, showToast }) {
     if (window.lucide) {
       window.lucide.createIcons();
     }
-  }, [isEditing, isChangingPassword, profile, editData.profileImage]);
+  }, [isEditing, isChangingPassword, profile, editData.profileImage, editData.roles]);
 
   const handleFileChange = (e) => {
     const file = e.target.files[0];
     if (file) {
+      const MAX_SIZE = 2 * 1024 * 1024; // 2MB
+      if (file.size > MAX_SIZE) {
+        showToast('Profile picture size must be less than 2MB', 'error');
+        return;
+      }
       const reader = new FileReader();
       reader.onloadend = () => {
         setEditData(prev => ({ ...prev, profileImage: reader.result }));
       };
       reader.readAsDataURL(file);
+    }
+  };
+
+  const availableRoles = ['PMO', 'Manager', 'Consultant'];
+  const remainingRoles = availableRoles.filter(r => editData.roles && !editData.roles.includes(r));
+
+  const handleRemoveRole = (roleToRemove) => {
+    setEditData(prev => ({
+      ...prev,
+      roles: (prev.roles || []).filter(r => r !== roleToRemove)
+    }));
+  };
+
+  const handleAddRole = (roleToAdd) => {
+    if (roleToAdd && !(editData.roles || []).includes(roleToAdd)) {
+      setEditData(prev => ({
+        ...prev,
+        roles: [...(prev.roles || []), roleToAdd]
+      }));
     }
   };
 
@@ -5357,7 +6077,8 @@ function ProfileView({ token, onUpdateUser, showToast }) {
           department: editData.department,
           designation: editData.designation,
           mobile: editData.mobile,
-          profileImage: editData.profileImage
+          profileImage: editData.profileImage,
+          roles: editData.roles
         })
       });
 
@@ -5365,7 +6086,17 @@ function ProfileView({ token, onUpdateUser, showToast }) {
         const updatedConsultant = await res.json();
         const updatedUser = {
           ...profile,
-          consultant: updatedConsultant
+          roles: updatedConsultant.user.roles,
+          consultant: {
+            id: updatedConsultant.id,
+            firstName: updatedConsultant.firstName,
+            lastName: updatedConsultant.lastName,
+            mobile: updatedConsultant.mobile,
+            department: updatedConsultant.department,
+            designation: updatedConsultant.designation,
+            ratePerMonth: updatedConsultant.ratePerMonth,
+            profileImage: updatedConsultant.profileImage,
+          }
         };
         setProfile(updatedUser);
         localStorage.setItem('pp_user', JSON.stringify(updatedUser));
@@ -5540,14 +6271,39 @@ function ProfileView({ token, onUpdateUser, showToast }) {
               <!-- Roles -->
               <div class="flex flex-col">
                 <label class="text-sm font-semibold text-slate-800 mb-1">Role <span class="text-red-500">*</span></label>
-                <div class="flex flex-wrap gap-2 items-center w-full px-4 py-2 bg-[#eef2f6] border border-slate-200 text-slate-800 rounded text-sm select-none min-h-[42px] cursor-not-allowed">
-                  ${profile.roles.map(r => html`
-                    <span key=${r} class="inline-flex items-center space-x-1 px-2.5 py-1 bg-[#007bff] text-white rounded text-xs font-bold uppercase select-none">
-                      <span>${r}</span>
-                      <span class="hover:opacity-85 text-[10px] font-bold ml-1.5 cursor-not-allowed">x</span>
-                    </span>
-                  `)}
-                </div>
+                ${(isEditing && profile.roles.includes('PMO')) ? html`
+                  <div class="bg-white border border-slate-200 rounded p-1.5 w-full flex flex-wrap gap-1.5 min-h-[42px] items-center focus-within:ring-2 focus-within:ring-[#007bff]/20">
+                    ${(editData.roles || []).map(role => html`
+                      <span key=${role} class="px-2.5 py-1 bg-blue-50 border border-blue-200 text-blue-700 rounded text-xs font-semibold flex items-center space-x-1.5 uppercase select-none">
+                        <span>${role}</span>
+                        <button type="button" onClick=${() => handleRemoveRole(role)} class="text-blue-500 font-bold hover:text-blue-700 cursor-pointer text-xs">×</button>
+                      </span>
+                    `)}
+                    ${remainingRoles.length > 0 ? html`
+                      <select 
+                        onChange=${(e) => {
+                          handleAddRole(e.target.value);
+                          e.target.value = '';
+                        }}
+                        class="bg-transparent border-none text-slate-700 text-xs font-semibold focus:outline-none cursor-pointer py-1 px-2 appearance-none"
+                      >
+                        <option value="">+ Add Role</option>
+                        ${remainingRoles.map(r => html`
+                          <option value=${r}>${r}</option>
+                        `)}
+                      </select>
+                    ` : null}
+                  </div>
+                ` : html`
+                  <div class="flex flex-wrap gap-2 items-center w-full px-4 py-2 bg-[#eef2f6] border border-slate-200 text-slate-800 rounded text-sm select-none min-h-[42px] cursor-not-allowed">
+                    ${(profile.roles || []).map(r => html`
+                      <span key=${r} class="inline-flex items-center space-x-1 px-2.5 py-1 bg-[#007bff] text-white rounded text-xs font-bold uppercase select-none">
+                        <span>${r}</span>
+                        <span class="hover:opacity-85 text-[10px] font-bold ml-1.5 cursor-not-allowed">x</span>
+                      </span>
+                    `)}
+                  </div>
+                `}
               </div>
 
               <!-- First Name -->
@@ -5557,7 +6313,7 @@ function ProfileView({ token, onUpdateUser, showToast }) {
                   type="text"
                   required
                   disabled=${!isEditing}
-                  value=${isEditing ? editData.firstName : profile.consultant.firstName}
+                  value=${isEditing ? editData.firstName : (profile.consultant ? profile.consultant.firstName : '')}
                   onChange=${(e) => setEditData({ ...editData, firstName: e.target.value })}
                   class="w-full px-4 py-2.5 border border-slate-200 rounded text-sm focus:outline-none focus:ring-2 focus:ring-[#007bff]/20 ${!isEditing ? 'bg-[#eef2f6] text-slate-500 cursor-not-allowed' : 'bg-white text-slate-800'}"
                 />
@@ -5570,7 +6326,7 @@ function ProfileView({ token, onUpdateUser, showToast }) {
                   type="text"
                   required
                   disabled=${!isEditing}
-                  value=${isEditing ? editData.lastName : profile.consultant.lastName}
+                  value=${isEditing ? editData.lastName : (profile.consultant ? profile.consultant.lastName : '')}
                   onChange=${(e) => setEditData({ ...editData, lastName: e.target.value })}
                   class="w-full px-4 py-2.5 border border-slate-200 rounded text-sm focus:outline-none focus:ring-2 focus:ring-[#007bff]/20 ${!isEditing ? 'bg-[#eef2f6] text-slate-500 cursor-not-allowed' : 'bg-white text-slate-800'}"
                 />
@@ -5581,7 +6337,7 @@ function ProfileView({ token, onUpdateUser, showToast }) {
                 <label class="text-sm font-semibold text-slate-800 mb-1">Department</label>
                 <select
                   disabled=${!isEditing}
-                  value=${isEditing ? editData.department : profile.consultant.department}
+                  value=${isEditing ? editData.department : (profile.consultant ? profile.consultant.department : '')}
                   onChange=${(e) => setEditData({ ...editData, department: e.target.value })}
                   class="w-full px-4 py-2.5 border border-slate-200 rounded text-sm focus:outline-none focus:ring-2 focus:ring-[#007bff]/20 appearance-none ${!isEditing ? 'bg-[#eef2f6] text-slate-500 cursor-not-allowed' : 'bg-white text-slate-800'}"
                   style=${{ backgroundImage: 'url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 24 24\' fill=\'none\' stroke=\'%234a5568\' stroke-width=\'2\' stroke-linecap=\'round\' stroke-linejoin=\'round\'%3E%3Cpolyline points=\'6 9 12 15 18 9\'/%3E%3C/svg%3E")', backgroundPosition: 'right 1rem center', backgroundRepeat: 'no-repeat', backgroundSize: '1.25em' }}
@@ -5603,7 +6359,7 @@ function ProfileView({ token, onUpdateUser, showToast }) {
                 <input
                   type="text"
                   disabled=${!isEditing}
-                  value=${isEditing ? editData.designation : profile.consultant.designation}
+                  value=${isEditing ? editData.designation : (profile.consultant ? profile.consultant.designation : '')}
                   onChange=${(e) => setEditData({ ...editData, designation: e.target.value })}
                   class="w-full px-4 py-2.5 border border-slate-200 rounded text-sm focus:outline-none focus:ring-2 focus:ring-[#007bff]/20 ${!isEditing ? 'bg-[#eef2f6] text-slate-500 cursor-not-allowed' : 'bg-white text-slate-800'}"
                 />
@@ -5616,7 +6372,7 @@ function ProfileView({ token, onUpdateUser, showToast }) {
                   type="text"
                   placeholder="Contact Mobile"
                   disabled=${!isEditing}
-                  value=${isEditing ? editData.mobile : profile.consultant.mobile}
+                  value=${isEditing ? editData.mobile : (profile.consultant ? profile.consultant.mobile : '')}
                   onChange=${(e) => setEditData({ ...editData, mobile: e.target.value })}
                   class="w-full px-4 py-2.5 border border-slate-200 rounded text-sm focus:outline-none focus:ring-2 focus:ring-[#007bff]/20 ${!isEditing ? 'bg-[#eef2f6] text-slate-500 cursor-not-allowed' : 'bg-white text-slate-800'}"
                 />
@@ -5627,7 +6383,7 @@ function ProfileView({ token, onUpdateUser, showToast }) {
                 <label class="text-sm font-semibold text-slate-800 mb-1">Status<span class="text-red-500">*</span></label>
                 <select
                   disabled
-                  value=${profile.consultant.status || 'ACTIVE'}
+                  value=${(profile.consultant ? profile.consultant.status : '') || 'ACTIVE'}
                   class="w-full px-4 py-2.5 bg-[#eef2f6] border border-slate-200 text-slate-500 rounded text-sm cursor-not-allowed focus:outline-none appearance-none"
                   style=${{ backgroundImage: 'url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 24 24\' fill=\'none\' stroke=\'%234a5568\' stroke-width=\'2\' stroke-linecap=\'round\' stroke-linejoin=\'round\'%3E%3Cpolyline points=\'6 9 12 15 18 9\'/%3E%3C/svg%3E")', backgroundPosition: 'right 1rem center', backgroundRepeat: 'no-repeat', backgroundSize: '1.25em' }}
                 >
@@ -5644,8 +6400,8 @@ function ProfileView({ token, onUpdateUser, showToast }) {
               <div class="flex items-center space-x-6">
                 <!-- Circular Avatar -->
                 <div class="relative w-28 h-28 rounded-full border-4 border-slate-100 shadow-md overflow-hidden bg-slate-50 flex items-center justify-center">
-                  ${(isEditing ? editData.profileImage : profile.consultant.profileImage) ? html`
-                    <img src=${isEditing ? editData.profileImage : profile.consultant.profileImage} class="w-full h-full object-cover" />
+                  ${(isEditing ? editData.profileImage : (profile.consultant ? profile.consultant.profileImage : '')) ? html`
+                    <img src=${isEditing ? editData.profileImage : (profile.consultant ? profile.consultant.profileImage : '')} class="w-full h-full object-cover" />
                   ` : html`
                     <!-- Checkerboard transparent avatar style -->
                     <div class="w-full h-full bg-[#007bff]/10 flex items-center justify-center text-[#007bff]">
@@ -5683,6 +6439,7 @@ function ProfileView({ token, onUpdateUser, showToast }) {
                 <!-- Cancel -->
                 <button
                   type="button"
+                  key="profile-btn-cancel"
                   onClick=${() => {
                     setIsEditing(false);
                     fetchProfile();
@@ -5696,6 +6453,7 @@ function ProfileView({ token, onUpdateUser, showToast }) {
                 <!-- Save -->
                 <button
                   type="submit"
+                  key="profile-btn-save"
                   disabled=${loading}
                   class="px-5 py-2.5 bg-[#28a745] hover:bg-[#218838] text-white font-bold text-xs rounded shadow transition-all flex items-center space-x-1.5 uppercase font-outfit disabled:opacity-50"
                 >
@@ -5706,6 +6464,7 @@ function ProfileView({ token, onUpdateUser, showToast }) {
                 <!-- Change Password -->
                 <button
                   type="button"
+                  key="profile-btn-password"
                   onClick=${() => setIsChangingPassword(true)}
                   class="px-5 py-2.5 bg-[#28a745] hover:bg-[#218838] text-white font-bold text-xs rounded shadow transition-all flex items-center space-x-1.5 uppercase font-outfit"
                 >
@@ -5716,6 +6475,7 @@ function ProfileView({ token, onUpdateUser, showToast }) {
                 <!-- Edit Details -->
                 <button
                   type="button"
+                  key="profile-btn-edit"
                   onClick=${() => setIsEditing(true)}
                   class="px-5 py-2.5 bg-[#007bff] hover:bg-[#0069d9] text-white font-bold text-xs rounded shadow transition-all flex items-center space-x-1.5 uppercase font-outfit"
                 >
@@ -6692,7 +7452,6 @@ function AddSprintModal({ token, onClose, showToast }) {
   const handleSubmit = async (e) => {
     e.preventDefault();
     const data = {
-      name: e.target.name.value,
       projectId: e.target.projectId.value,
       startDate: e.target.startDate.value || null,
       endDate: e.target.endDate.value || null,
@@ -6730,11 +7489,6 @@ function AddSprintModal({ token, onClose, showToast }) {
         
         <form onSubmit=${handleSubmit} class="p-6 space-y-4 text-xs font-semibold text-slate-500">
           <div class="flex flex-col">
-            <label class="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2">Sprint Name*</label>
-            <input type="text" name="name" required placeholder="e.g. Sprint 3" class="bg-slate-50 border border-slate-200 text-slate-800 font-medium px-3 py-2.5 rounded-lg focus:outline-none" />
-          </div>
-
-          <div class="flex flex-col">
             <label class="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2">Project*</label>
             <select name="projectId" required class="bg-slate-50 border border-slate-200 text-slate-800 font-medium px-3 py-2.5 rounded-lg focus:outline-none">
               ${projects.map(p => html`<option key=${p.id} value=${p.id}>${p.name}</option>`)}
@@ -6756,15 +7510,17 @@ function AddSprintModal({ token, onClose, showToast }) {
           <div class="flex flex-col">
             <label class="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2">Status*</label>
             <select name="status" required class="bg-slate-50 border border-slate-200 text-slate-800 font-medium px-3 py-2.5 rounded-lg focus:outline-none">
-              <option value="Open">Open</option>
-              <option value="In Progress">In Progress</option>
-              <option value="Closed">Closed</option>
+              <option value="NEW">NEW</option>
+              <option value="INPROGRESS">INPROGRESS</option>
+              <option value="CLOSED">CLOSED</option>
+              <option value="CANCELLED">CANCELLED</option>
+              <option value="DELETED">DELETED</option>
             </select>
           </div>
 
           <div class="border-t border-slate-100 pt-4 flex justify-end space-x-2">
-            <button type="button" onClick=${onClose} class="px-5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-lg">Cancel</button>
-            <button type="submit" class="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-lg shadow">Create</button>
+            <button type="button" onClick=${onClose} class="px-5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-lg font-outfit text-[11px] uppercase tracking-wider">Cancel</button>
+            <button type="submit" class="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-lg shadow font-outfit text-[11px] uppercase tracking-wider">Create</button>
           </div>
         </form>
       </div>

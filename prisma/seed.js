@@ -396,7 +396,7 @@ async function main() {
       projectId: p001.id,
       startDate: new Date('2025-04-01'),
       endDate: new Date('2025-04-15'),
-      status: 'Closed',
+      status: 'CLOSED',
     }
   });
 
@@ -407,7 +407,7 @@ async function main() {
       projectId: p001.id,
       startDate: new Date('2025-04-16'),
       endDate: new Date('2025-04-30'),
-      status: 'In Progress',
+      status: 'INPROGRESS',
     }
   });
 
@@ -418,7 +418,7 @@ async function main() {
       projectId: p257.id,
       startDate: new Date('2025-09-01'),
       endDate: new Date('2025-09-15'),
-      status: 'Closed',
+      status: 'CLOSED',
     }
   });
 
@@ -429,7 +429,7 @@ async function main() {
       projectId: p257.id,
       startDate: new Date('2025-09-16'),
       endDate: new Date('2025-09-30'),
-      status: 'In Progress',
+      status: 'INPROGRESS',
     }
   });
 
@@ -440,7 +440,7 @@ async function main() {
       projectId: p256.id,
       startDate: new Date('2026-05-01'),
       endDate: new Date('2026-05-15'),
-      status: 'In Progress',
+      status: 'INPROGRESS',
     }
   });
 

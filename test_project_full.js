@@ -14,6 +14,16 @@ async function testProjectsSuite() {
   const { token: pmoToken } = await pmoLoginRes.json();
   console.log('PMO login success!');
 
+  // Fetch consultants dynamically to get valid manager/actingManager IDs
+  const consultantsRes = await fetch(`${API_BASE}/consultants`, {
+    headers: { 'Authorization': `Bearer ${pmoToken}` }
+  });
+  const consultants = await consultantsRes.json();
+  const shreyash = consultants.find(c => c.email === 'shreyash.sawant@rqsolutions.com');
+  const apoorv = consultants.find(c => c.email === 'apoorv.dubey@rqsolutions.com');
+  const managerId = shreyash ? shreyash.id : (consultants[0] ? consultants[0].id : 1);
+  const actingManagerId = apoorv ? apoorv.id : (consultants[0] ? consultants[0].id : 1);
+
   // 2. Create a new project
   const uniqueProjId = `PROJ-TEST-${Date.now()}`;
   console.log(`\n[2] Creating test project with ID: ${uniqueProjId}`);
@@ -27,11 +37,13 @@ async function testProjectsSuite() {
       id: uniqueProjId,
       name: 'E2E Testing Project Name',
       customerId: 'C034',
+      startDate: '2026-04-01T00:00:00.000Z',
+      endDate: '2026-09-30T00:00:00.000Z',
       billingType: 'Billable',
       projectType: 'CSMP',
       status: 'Active',
-      managerId: 12, // Shreyash (Manager)
-      actingManagerId: 10, // Apoorv (Manager/PMO)
+      managerId, // Shreyash (Manager)
+      actingManagerId, // Apoorv (Manager/PMO)
       plannedEffortHours: 100,
       salesOrderNumber: 'SO-TEST-123',
       overheadPerPersonMonth: 200,
@@ -56,8 +68,12 @@ async function testProjectsSuite() {
       id: uniqueProjId,
       name: 'Duplicate project',
       customerId: 'C034',
+      startDate: '2026-04-01T00:00:00.000Z',
+      endDate: '2026-09-30T00:00:00.000Z',
       billingType: 'Billable',
-      projectType: 'CSMP'
+      projectType: 'CSMP',
+      status: 'Active',
+      managerId
     })
   });
   console.log('Duplicate response status (expect 400):', duplicateRes.status);
@@ -79,7 +95,7 @@ async function testProjectsSuite() {
       billingType: 'Billable',
       projectType: 'CSMP',
       status: 'Inactive',
-      managerId: 12,
+      managerId,
       plannedEffortHours: 150
     })
   });
@@ -115,7 +131,7 @@ async function testProjectsSuite() {
       billingType: 'Billable',
       projectType: 'CSMP',
       status: 'Active',
-      managerId: 12
+      managerId
     })
   });
   console.log('Manager edit response status:', managerEditRes.status);
@@ -149,7 +165,7 @@ async function testProjectsSuite() {
       billingType: 'Billable',
       projectType: 'CSMP',
       status: 'Closed',
-      managerId: 12
+      managerId
     })
   });
 

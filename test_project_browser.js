@@ -93,7 +93,7 @@ async function main() {
     await new Promise(resolve => setTimeout(resolve, 1500));
     
     console.log("Verifying creation form inputs...");
-    const projectInputs = await driver.findElements(By.css('input[placeholder="e.g. 001-General Activities"]'));
+    const projectInputs = await driver.findElements(By.css('input[placeholder="Enter Project Code"]'));
     if (projectInputs.length > 0) {
       console.log("Verified Project ID unique string field exists!");
     } else {

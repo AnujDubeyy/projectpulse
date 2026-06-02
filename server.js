@@ -11,7 +11,8 @@ const PORT = process.env.PORT || 4000;
 const JWT_SECRET = process.env.JWT_SECRET || 'projectpulse_secret_key_2026';
 
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: '10mb' }));
+app.use(express.urlencoded({ limit: '10mb', extended: true }));
 
 // Serve local third-party vendor assets from node_modules
 app.use('/vendor/react', express.static(path.join(__dirname, 'node_modules/react/umd')));
@@ -28,10 +29,20 @@ const authenticateToken = (req, res, next) => {
   
   if (!token) return res.status(401).json({ error: 'Access token missing' });
 
-  jwt.verify(token, JWT_SECRET, (err, decoded) => {
+  jwt.verify(token, JWT_SECRET, async (err, decoded) => {
     if (err) return res.status(403).json({ error: 'Invalid or expired token' });
-    req.user = decoded;
-    next();
+    try {
+      const user = await prisma.user.findUnique({
+        where: { id: decoded.userId }
+      });
+      if (!user || user.status !== 'Active') {
+        return res.status(401).json({ error: 'User session has expired or is invalid. Please log in again.' });
+      }
+      req.user = decoded;
+      next();
+    } catch (e) {
+      return res.status(500).json({ error: 'Authentication database error' });
+    }
   });
 };
 
@@ -681,7 +692,7 @@ app.put('/api/consultants/:id', authenticateToken, async (req, res) => {
     return res.status(403).json({ error: 'Unauthorized. PMO role required.' });
   }
 
-  const { email, firstName, lastName, mobile, department, designation, ratePerMonth, status, roles, password } = req.body;
+  const { email, firstName, lastName, mobile, department, designation, ratePerMonth, status, roles, password, profileImage } = req.body;
   const targetId = parseInt(req.params.id);
 
   // 1. Password Reset Permission Check: PMO is Denied
@@ -691,6 +702,10 @@ app.put('/api/consultants/:id', authenticateToken, async (req, res) => {
 
   if (!email || !firstName || !lastName || !status) {
     return res.status(400).json({ error: 'Email, First Name, Last Name, and Status are required' });
+  }
+
+  if (profileImage && profileImage.length > 3 * 1024 * 1024) {
+    return res.status(400).json({ error: 'Profile image size must be less than 2MB' });
   }
 
   try {
@@ -730,7 +745,8 @@ app.put('/api/consultants/:id', authenticateToken, async (req, res) => {
           department: department || null,
           designation: designation || null,
           ratePerMonth: ratePerMonth ? parseFloat(ratePerMonth) : null,
-          status
+          status,
+          profileImage: profileImage !== undefined ? profileImage : undefined
         },
         include: { user: { include: { roles: { include: { role: true } } } } }
       });
@@ -1077,8 +1093,8 @@ app.post('/api/projects', authenticateToken, async (req, res) => {
 
   const { id, name, customerId, startDate, endDate, billingType, projectType, status, actingManagerId, managerId, plannedEffortHours, salesOrderNumber, overheadPerPersonMonth, description } = req.body;
 
-  if (!id || !name || !customerId || !billingType || !projectType) {
-    return res.status(400).json({ error: 'Project ID, Project Name, Customer, Billing Type, and Project Type are required.' });
+  if (!id || !name || !customerId || !startDate || !endDate || !billingType || !projectType || !status || !managerId) {
+    return res.status(400).json({ error: 'Project ID, Project Name, Customer, Start Date, End Date, Billing Type, Type, Status, and Manager are required.' });
   }
 
   try {
@@ -1287,6 +1303,7 @@ app.get('/api/sprints/:id', authenticateToken, async (req, res) => {
         project: {
           include: { customer: true, manager: true }
         },
+        owner: true,
         timeLogs: true
       }
     });
@@ -1306,13 +1323,13 @@ app.get('/api/sprints/:id', authenticateToken, async (req, res) => {
   }
 });
 
-// Update Sprint (PMO only)
+// Update Sprint (PMO or Manager)
 app.put('/api/sprints/:id', authenticateToken, async (req, res) => {
-  if (!req.user.roles.includes('PMO')) {
-    return res.status(403).json({ error: 'Unauthorized. PMO role required.' });
+  if (!req.user.roles.includes('PMO') && !req.user.roles.includes('Manager')) {
+    return res.status(403).json({ error: 'Unauthorized. PMO or Manager role required.' });
   }
 
-  const { name, sprintCode, projectId, startDate, endDate, status } = req.body;
+  const { name, sprintCode, projectId, startDate, endDate, status, description, plannedEffort, ownerId } = req.body;
 
   try {
     const sprint = await prisma.sprint.findUnique({
@@ -1328,6 +1345,16 @@ app.put('/api/sprints/:id', authenticateToken, async (req, res) => {
     if (startDate !== undefined) dataUpdate.startDate = startDate ? new Date(startDate) : null;
     if (endDate !== undefined) dataUpdate.endDate = endDate ? new Date(endDate) : null;
     if (status !== undefined) dataUpdate.status = status;
+    if (description !== undefined) dataUpdate.description = description;
+    
+    if (plannedEffort !== undefined) {
+      const parsedPe = parseFloat(plannedEffort);
+      dataUpdate.plannedEffort = isNaN(parsedPe) ? 0 : parsedPe;
+    }
+    if (ownerId !== undefined) {
+      const parsedOwner = parseInt(ownerId, 10);
+      dataUpdate.ownerId = (isNaN(parsedOwner) || parsedOwner <= 0) ? null : parsedOwner;
+    }
 
     const updated = await prisma.sprint.update({
       where: { id: parseInt(req.params.id) },
@@ -1365,21 +1392,49 @@ app.post('/api/sprints', authenticateToken, async (req, res) => {
     return res.status(403).json({ error: 'Unauthorized. Managers only.' });
   }
 
-  const { name, projectId, startDate, endDate, status } = req.body;
+  const { projectId, startDate, endDate, status } = req.body;
+
+  if (!projectId) {
+    return res.status(400).json({ error: 'Project ID is required.' });
+  }
 
   try {
-    // Generate Sprint Code
-    const count = await prisma.sprint.count();
-    const sprintCode = `S${String(count + 1).padStart(3, '0')}`;
+    const project = await prisma.project.findUnique({
+      where: { id: projectId }
+    });
+    if (!project) {
+      return res.status(404).json({ error: 'Project not found.' });
+    }
+
+    const count = await prisma.sprint.count({
+      where: { projectId: projectId }
+    });
+    const sprintNo = count + 1;
+    const sprintCode = `${project.id}-SP-${sprintNo}`;
+
+    let generatedName = '';
+    if (startDate && endDate) {
+      const sD = new Date(startDate);
+      const eD = new Date(endDate);
+      const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+      const startDay = sD.getDate();
+      const startMonth = months[sD.getMonth()];
+      const endDay = eD.getDate();
+      const endMonth = months[eD.getMonth()];
+      const endYear = String(eD.getFullYear()).slice(-2);
+      generatedName = `${sprintNo}-${project.id}-${startDay}${startMonth}-${endDay}${endMonth}${endYear}`;
+    } else {
+      generatedName = `${sprintNo}-${project.id}-Sprint`;
+    }
 
     const sprint = await prisma.sprint.create({
       data: {
         sprintCode,
-        name,
+        name: generatedName,
         projectId,
         startDate: startDate ? new Date(startDate) : null,
         endDate: endDate ? new Date(endDate) : null,
-        status: status || 'Open'
+        status: status ? status.trim().toUpperCase() : 'NEW'
       }
     });
 
@@ -1407,7 +1462,8 @@ app.get('/api/tasks', authenticateToken, async (req, res) => {
     const mapped = list.map(t => ({
       id: t.id,
       taskCode: t.taskCode,
-      projectName: t.project.name,
+      projectId: t.project.id,
+      projectName: t.project.id,
       sprintName: t.sprint ? t.sprint.name : 'No Sprint',
       name: t.name,
       startDate: t.startDate,
@@ -1483,7 +1539,7 @@ app.post('/api/tasks', authenticateToken, async (req, res) => {
   const {
     name, projectId, sprintId, assignedConsultantId, startDate, endDate, description,
     taskType, billingType, actualStartDate, actualEndDate, plannedStartDate, plannedEndDate,
-    plannedEffort, actualEffort, totalEffort, completedEffort, priority, category
+    plannedEffort, actualEffort, totalEffort, completedEffort, priority, category, status
   } = req.body;
 
   try {
@@ -1499,7 +1555,7 @@ app.post('/api/tasks', authenticateToken, async (req, res) => {
         assignedConsultantId: assignedConsultantId ? parseInt(assignedConsultantId) : null,
         startDate: startDate ? new Date(startDate) : null,
         endDate: endDate ? new Date(endDate) : null,
-        status: 'TO DO',
+        status: status || 'TO DO',
         description,
         taskType: taskType || 'External',
         billingType: billingType || 'Billable',
@@ -1521,7 +1577,7 @@ app.post('/api/tasks', authenticateToken, async (req, res) => {
       data: {
         taskId: task.id,
         oldStatus: 'NONE',
-        newStatus: 'TO DO',
+        newStatus: status || 'TO DO',
         changedById: req.user.userId
       }
     });
@@ -1740,26 +1796,85 @@ app.post('/api/notifications/:id/read', authenticateToken, async (req, res) => {
 // --- PROFILE EDIT & CHANGE PASSWORD API ---
 
 app.put('/api/profile', authenticateToken, async (req, res) => {
-  const { firstName, lastName, department, designation, mobile, profileImage } = req.body;
-  const consultantId = req.user.consultantId;
-  if (!consultantId) {
-    return res.status(400).json({ error: 'User is not associated with a consultant profile' });
+  const { firstName, lastName, department, designation, mobile, profileImage, roles } = req.body;
+
+  if (profileImage && profileImage.length > 3 * 1024 * 1024) {
+    return res.status(400).json({ error: 'Profile image size must be less than 2MB' });
   }
 
   try {
-    const updated = await prisma.consultant.update({
-      where: { id: consultantId },
-      data: {
-        firstName: firstName !== undefined ? firstName : undefined,
-        lastName: lastName !== undefined ? lastName : undefined,
-        department: department !== undefined ? department : undefined,
-        designation: designation !== undefined ? designation : undefined,
-        mobile: mobile !== undefined ? mobile : undefined,
-        profileImage: profileImage !== undefined ? profileImage : undefined
+    const consultant = await prisma.consultant.findUnique({
+      where: { userId: req.user.userId }
+    });
+    if (!consultant) {
+      return res.status(400).json({ error: 'User is not associated with a consultant profile' });
+    }
+
+    await prisma.$transaction(async (tx) => {
+      // 1. Update Consultant profile details
+      await tx.consultant.update({
+        where: { id: consultant.id },
+        data: {
+          firstName: firstName !== undefined ? firstName : undefined,
+          lastName: lastName !== undefined ? lastName : undefined,
+          department: department !== undefined ? department : undefined,
+          designation: designation !== undefined ? designation : undefined,
+          mobile: mobile !== undefined ? mobile : undefined,
+          profileImage: profileImage !== undefined ? profileImage : undefined
+        }
+      });
+
+      // 2. Update roles if provided and user is PMO
+      if (roles && Array.isArray(roles) && req.user.roles.includes('PMO')) {
+        const allowedRoles = ['Consultant', 'Manager', 'PMO'];
+        const filteredRoles = roles.filter(r => allowedRoles.includes(r));
+
+        if (filteredRoles.length > 0) {
+          const dbRoles = await tx.role.findMany({
+            where: { name: { in: filteredRoles } }
+          });
+
+          await tx.userRole.deleteMany({
+            where: { userId: req.user.userId }
+          });
+
+          for (const role of dbRoles) {
+            await tx.userRole.create({
+              data: {
+                userId: req.user.userId,
+                roleId: role.id
+              }
+            });
+          }
+        }
       }
     });
 
-    res.json(updated);
+    // Fetch fresh complete details
+    const freshConsultant = await prisma.consultant.findUnique({
+      where: { id: consultant.id },
+      include: { user: { include: { roles: { include: { role: true } } } } }
+    });
+
+    res.json({
+      id: freshConsultant.id,
+      userId: freshConsultant.userId,
+      firstName: freshConsultant.firstName,
+      lastName: freshConsultant.lastName,
+      mobile: freshConsultant.mobile,
+      department: freshConsultant.department,
+      designation: freshConsultant.designation,
+      ratePerMonth: freshConsultant.ratePerMonth,
+      profileImage: freshConsultant.profileImage,
+      status: freshConsultant.status,
+      createdAt: freshConsultant.createdAt,
+      updatedAt: freshConsultant.updatedAt,
+      user: {
+        id: freshConsultant.user.id,
+        email: freshConsultant.user.email,
+        roles: freshConsultant.user.roles.map(ur => ur.role.name)
+      }
+    });
   } catch (err) {
     console.error('Failed to update profile:', err);
     res.status(500).json({ error: 'Failed to update profile details' });

@@ -16,6 +16,7 @@ async function testFullSuite() {
 
   // 2. Create a new consultant
   const uniqueEmail = `test.user.${Date.now()}@rqsolutions.com`;
+  const uniqueFirstName = `Testy${Date.now()}`;
   console.log(`\n[2] Creating test consultant with email: ${uniqueEmail}`);
   const createRes = await fetch(`${API_BASE}/consultants`, {
     method: 'POST',
@@ -26,7 +27,7 @@ async function testFullSuite() {
     body: JSON.stringify({
       email: uniqueEmail,
       password: 'testPassword123',
-      firstName: 'Testy',
+      firstName: uniqueFirstName,
       lastName: 'McTester',
       mobile: '9876543210',
       department: 'Engineering',
@@ -127,7 +128,7 @@ async function testFullSuite() {
   }
 
   // Search by First Name
-  const searchByFirstNameRes = await fetch(`${API_BASE}/consultants?searchBy=First+Name&query=Testy`, {
+  const searchByFirstNameRes = await fetch(`${API_BASE}/consultants?searchBy=First+Name&query=${uniqueFirstName}`, {
     headers: { 'Authorization': `Bearer ${pmoToken}` }
   });
   const searchByFirstNameList = await searchByFirstNameRes.json();
@@ -146,7 +147,7 @@ async function testFullSuite() {
     },
     body: JSON.stringify({
       email: uniqueEmail,
-      firstName: 'Testy',
+      firstName: uniqueFirstName,
       lastName: 'McTester',
       status: 'Deleted',
       roles: ['Consultant']

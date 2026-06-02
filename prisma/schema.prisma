@@ -63,6 +63,7 @@ model Consultant {
   managedProj  Project[]           @relation("Manager")
   tasks        Task[]
   timeLogs     TimeLog[]
+  ownedSprints Sprint[]            @relation("SprintOwner")
 }
 
 model Customer {
@@ -140,18 +141,22 @@ model ProjectConsultant {
 }
 
 model Sprint {
-  id         Int       @id @default(autoincrement())
-  sprintCode String?
-  name       String
-  projectId  String
-  project    Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  startDate  DateTime?
-  endDate    DateTime?
-  status     String    @default("Open")
-  createdAt  DateTime  @default(now())
-  updatedAt  DateTime  @updatedAt
-  tasks      Task[]
-  timeLogs   TimeLog[]
+  id            Int       @id @default(autoincrement())
+  sprintCode    String?
+  name          String
+  projectId     String
+  project       Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  startDate     DateTime?
+  endDate       DateTime?
+  status        String    @default("Open")
+  description   String?
+  plannedEffort Float?    @default(0)
+  ownerId       Int?
+  owner         Consultant? @relation("SprintOwner", fields: [ownerId], references: [id], onDelete: SetNull)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  tasks         Task[]
+  timeLogs      TimeLog[]
 
   @@index([projectId])
   @@index([status])
