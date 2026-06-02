@@ -1917,11 +1917,72 @@ app.get('/api/reports/preview', authenticateToken, async (req, res) => {
   const { reportType, projectId, sprintId, taskType, consultantId, startDate, endDate } = req.query;
   if (!reportType) return res.status(400).json({ error: 'Report type required' });
 
+  // Resolve report code
+  let reportCode = '';
+  if (reportType.startsWith('101')) reportCode = '101';
+  else if (reportType.startsWith('102')) reportCode = '102';
+  else if (reportType.startsWith('103')) reportCode = '103';
+  else if (reportType.startsWith('104')) reportCode = '104';
+  else if (reportType.startsWith('105')) reportCode = '105';
+  else if (reportType.startsWith('106')) reportCode = '106';
+
+  if (!reportCode) {
+    return res.status(400).json({ error: 'Unsupported report type' });
+  }
+
+  // Role-based Access Check
+  const userRoles = req.user.roles || [];
+  const isPMO = userRoles.includes('PMO');
+  const isManager = userRoles.includes('Manager');
+  const isConsultant = userRoles.includes('Consultant');
+
+  const allowedRoles = {
+    '101': ['PMO', 'Manager', 'Consultant'],
+    '102': ['PMO', 'Manager'],
+    '103': ['PMO', 'Manager', 'Consultant'],
+    '104': ['PMO', 'Manager'],
+    '105': ['PMO'],
+    '106': ['PMO']
+  };
+
+  const allowed = allowedRoles[reportCode];
+  if (!allowed || !allowed.some(r => userRoles.includes(r))) {
+    return res.status(403).json({ error: 'Access denied: Insufficient permissions for this report' });
+  }
+
+  // Security bounds helper for project-based access
+  const verifyProjectAccess = async (projId) => {
+    if (!projId) return false;
+    if (isPMO) return true;
+    if (isManager) {
+      const proj = await prisma.project.findFirst({
+        where: {
+          id: projId,
+          OR: [
+            { managerId: req.user.consultantId },
+            { actingManagerId: req.user.consultantId }
+          ]
+        }
+      });
+      return !!proj;
+    }
+    // Consultant
+    const proj = await prisma.project.findFirst({
+      where: {
+        id: projId,
+        consultants: {
+          some: { consultantId: req.user.consultantId }
+        }
+      }
+    });
+    return !!proj;
+  };
+
   try {
     let headers = [];
     let rows = [];
 
-    if (reportType === '101 - Sprint Plan Report') {
+    if (reportCode === '101') {
       if (!sprintId) return res.status(400).json({ error: 'Sprint ID required for Sprint Plan Report' });
       const sprint = await prisma.sprint.findUnique({
         where: { id: parseInt(sprintId) },
@@ -1931,6 +1992,12 @@ app.get('/api/reports/preview', authenticateToken, async (req, res) => {
         }
       });
       if (!sprint) return res.status(404).json({ error: 'Sprint not found' });
+
+      // Security check
+      const hasAccess = await verifyProjectAccess(sprint.projectId);
+      if (!hasAccess) {
+        return res.status(403).json({ error: 'Access denied: You do not have access to this sprint\'s project' });
+      }
 
       let filteredTasks = sprint.tasks || [];
       if (taskType === 'Internal') {
@@ -1963,26 +2030,143 @@ app.get('/api/reports/preview', authenticateToken, async (req, res) => {
         }
       });
 
-    } else if (reportType === '103 - Consultant Project Wise Time Report' || reportType === '103 - Consultant Project Wise Time Rep') {
-      if (!consultantId) return res.status(400).json({ error: 'Consultant ID required for Consultant Project Wise Time Report' });
+    } else if (reportCode === '102') {
+      if (!startDate || !endDate) return res.status(400).json({ error: 'Start Date and End Date are required' });
+
+      const start = new Date(startDate); start.setHours(0,0,0,0);
+      const end = new Date(endDate); end.setHours(23,59,59,999);
+
+      const logWhere = {
+        logDate: { gte: start, lte: end }
+      };
+
+      if (projectId && projectId !== 'All') {
+        const hasAccess = await verifyProjectAccess(projectId);
+        if (!hasAccess) return res.status(403).json({ error: 'Access denied to this project' });
+        logWhere.projectId = projectId;
+      } else {
+        if (!isPMO && isManager) {
+          logWhere.project = {
+            OR: [
+              { managerId: req.user.consultantId },
+              { actingManagerId: req.user.consultantId }
+            ]
+          };
+        }
+      }
+
+      const logs = await prisma.timeLog.findMany({
+        where: logWhere,
+        include: {
+          project: { include: { customer: true } },
+          task: true,
+          consultant: { include: { user: true } }
+        },
+        orderBy: [
+          { project: { name: 'asc' } },
+          { logDate: 'asc' }
+        ]
+      });
+
+      let filteredLogs = logs;
+      if (taskType === 'Internal') {
+        filteredLogs = logs.filter(l => l.task && l.task.taskType === 'Internal');
+      } else if (taskType === 'External') {
+        filteredLogs = logs.filter(l => !l.task || l.task.taskType === 'External');
+      }
+
+      const projectGroups = {};
+      filteredLogs.forEach(l => {
+        const pName = l.project.name;
+        if (!projectGroups[pName]) {
+          projectGroups[pName] = {
+            totalHours: 0,
+            logs: []
+          };
+        }
+        projectGroups[pName].totalHours += l.hours;
+        projectGroups[pName].logs.push(l);
+      });
+
+      headers = ['Project Name', 'Consultant Email', 'Task Name', 'Task Type', 'Time Spent (In Hours)', 'Log Date'];
+      const finalRows = [];
+      const projectSummary = [];
+
+      Object.keys(projectGroups).sort().forEach(pName => {
+        const group = projectGroups[pName];
+        projectSummary.push({ projectName: pName, totalHours: group.totalHours });
+        finalRows.push(['Subtotal', pName, '', '', group.totalHours, '']);
+        group.logs.forEach(l => {
+          const dateStr = l.logDate.toLocaleDateString('en-GB').replace(/\//g, '-');
+          finalRows.push([
+            l.project.name,
+            l.consultant.user.email,
+            l.task ? l.task.name : 'N/A',
+            l.task ? (l.task.taskType || 'External') : 'External',
+            l.hours,
+            dateStr
+          ]);
+        });
+      });
+
+      const totalTimeSpent = filteredLogs.reduce((sum, l) => sum + l.hours, 0);
+
+      return res.json({
+        reportType,
+        headers,
+        rows: finalRows,
+        meta: {
+          totalTimeSpent,
+          startDate,
+          endDate,
+          taskType,
+          projectSummary
+        }
+      });
+
+    } else if (reportCode === '103') {
+      let targetConsultantId = consultantId;
+      if (!isPMO && !isManager) {
+        targetConsultantId = String(req.user.consultantId);
+      }
+
+      if (!targetConsultantId) return res.status(400).json({ error: 'Consultant ID required for Consultant Project Wise Time Report' });
       if (!startDate || !endDate) return res.status(400).json({ error: 'Start Date and End Date are required' });
 
       const consultant = await prisma.consultant.findUnique({
-        where: { id: parseInt(consultantId) },
+        where: { id: parseInt(targetConsultantId) },
         include: { user: true }
       });
       if (!consultant) return res.status(404).json({ error: 'Consultant not found' });
 
+      const start = new Date(startDate); start.setHours(0,0,0,0);
+      const end = new Date(endDate); end.setHours(23,59,59,999);
+
       const logWhere = {
-        consultantId: parseInt(consultantId),
-        logDate: {
-          gte: new Date(startDate),
-          lte: new Date(endDate)
-        }
+        consultantId: parseInt(targetConsultantId),
+        logDate: { gte: start, lte: end }
       };
 
       if (projectId && projectId !== 'All') {
+        const hasAccess = await verifyProjectAccess(projectId);
+        if (!hasAccess) return res.status(403).json({ error: 'Access denied to this project' });
         logWhere.projectId = projectId;
+      } else {
+        if (!isPMO && isManager) {
+          logWhere.project = {
+            OR: [
+              { managerId: req.user.consultantId },
+              { actingManagerId: req.user.consultantId }
+            ]
+          };
+        } else if (!isPMO && !isManager) {
+          // Consultant can only query projects they are part of
+          logWhere.project = {
+            consultants: {
+              some: { consultantId: req.user.consultantId }
+            }
+          };
+        }
       }
 
       const logs = await prisma.timeLog.findMany({
@@ -2025,9 +2209,7 @@ app.get('/api/reports/preview', authenticateToken, async (req, res) => {
       Object.keys(projectGroups).sort().forEach(pName => {
         const group = projectGroups[pName];
         projectSummary.push({ projectName: pName, totalHours: group.totalHours });
-        
         finalRows.push(['Subtotal', pName, '', '', group.totalHours, '']);
-        
         group.logs.forEach(l => {
           const dateStr = l.logDate.toLocaleDateString('en-GB').replace(/\//g, '-');
           finalRows.push([
@@ -2058,40 +2240,297 @@ app.get('/api/reports/preview', authenticateToken, async (req, res) => {
         }
       });
 
-    } else if (reportType === 'Project Report') {
-      const projects = await prisma.project.findMany({ include: { customer: true, timeLogs: true } });
-      headers = ['Project ID', 'Project Name', 'Customer', 'Billing Type', 'Project Type', 'Planned Hrs', 'Actual Hrs', 'Variance Hrs', 'Status'];
-      rows = projects.map(p => {
-        const actual = p.timeLogs.reduce((s, l) => s + l.hours, 0);
-        return [p.id, p.name, p.customer.name, p.billingType || '', p.projectType || '', p.plannedEffortHours || 0, actual, (p.plannedEffortHours || 0) - actual, p.status];
+    } else if (reportCode === '104') {
+      if (!projectId) return res.status(400).json({ error: 'Project ID required for Sprint Status Report' });
+      const hasAccess = await verifyProjectAccess(projectId);
+      if (!hasAccess) return res.status(403).json({ error: 'Access denied to this project' });
+
+      if (sprintId && sprintId !== 'All') {
+        const sprint = await prisma.sprint.findUnique({
+          where: { id: parseInt(sprintId) },
+          include: {
+            project: { include: { customer: true } },
+            tasks: { include: { assignedConsultant: true } }
+          }
+        });
+        if (!sprint) return res.status(404).json({ error: 'Sprint not found' });
+
+        headers = ['Task Code', 'Task Name', 'Assignee', 'Planned Effort (Hrs)', 'Actual Effort (Hrs)', 'Status', 'Priority', 'Category'];
+        const tasks = sprint.tasks || [];
+        rows = tasks.map(t => [
+          t.taskCode || 'N/A',
+          t.name,
+          t.assignedConsultant ? `${t.assignedConsultant.firstName} ${t.assignedConsultant.lastName}` : 'Unassigned',
+          t.plannedEffort || 0,
+          t.actualEffort || 0,
+          t.status,
+          t.priority || 'Medium',
+          t.category || 'Development'
+        ]);
+
+        const totalPlanned = tasks.reduce((sum, t) => sum + (t.plannedEffort || 0), 0);
+        const totalActual = tasks.reduce((sum, t) => sum + (t.actualEffort || 0), 0);
+
+        const statusCounts = {};
+        tasks.forEach(t => {
+          const s = t.status || 'TO DO';
+          statusCounts[s] = (statusCounts[s] || 0) + 1;
+        });
+
+        return res.json({
+          reportType,
+          headers,
+          rows,
+          meta: {
+            sprintName: sprint.name,
+            projectName: sprint.project.name,
+            customerName: sprint.project.customer.name,
+            startDate: sprint.startDate ? sprint.startDate.toISOString().split('T')[0] : 'N/A',
+            endDate: sprint.endDate ? sprint.endDate.toISOString().split('T')[0] : 'N/A',
+            status: sprint.status,
+            totalPlanned,
+            totalActual,
+            statusCounts
+          }
+        });
+      } else {
+        // All Sprints
+        const sprints = await prisma.sprint.findMany({
+          where: { projectId },
+          include: {
+            project: { include: { customer: true } },
+            tasks: true
+          },
+          orderBy: { startDate: 'asc' }
+        });
+        const project = await prisma.project.findUnique({
+          where: { id: projectId },
+          include: { customer: true }
+        });
+
+        headers = ['Sprint Name', 'Start Date', 'End Date', 'Status', 'Tasks Count', 'Planned Effort (Hrs)', 'Actual Effort (Hrs)'];
+        rows = sprints.map(s => {
+          const pEffort = s.tasks.reduce((sum, t) => sum + (t.plannedEffort || 0), 0);
+          const aEffort = s.tasks.reduce((sum, t) => sum + (t.actualEffort || 0), 0);
+          return [
+            s.name,
+            s.startDate ? s.startDate.toISOString().split('T')[0] : 'N/A',
+            s.endDate ? s.endDate.toISOString().split('T')[0] : 'N/A',
+            s.status,
+            s.tasks.length,
+            pEffort,
+            aEffort
+          ];
+        });
+
+        return res.json({
+          reportType,
+          headers,
+          rows,
+          meta: {
+            sprintName: 'All Sprints',
+            projectName: project.name,
+            customerName: project.customer.name,
+            sprintsSummary: sprints.map(s => ({
+              name: s.name,
+              planned: s.tasks.reduce((sum, t) => sum + (t.plannedEffort || 0), 0),
+              actual: s.tasks.reduce((sum, t) => sum + (t.actualEffort || 0), 0)
+            }))
+          }
+        });
+      }
+
+    } else if (reportCode === '105') {
+      if (!startDate || !endDate) return res.status(400).json({ error: 'Start Date and End Date are required' });
+      const start = new Date(startDate); start.setHours(0,0,0,0);
+      const end = new Date(endDate); end.setHours(23,59,59,999);
+
+      const logWhere = {
+        logDate: { gte: start, lte: end }
+      };
+      if (consultantId && consultantId !== 'All') {
+        logWhere.consultantId = parseInt(consultantId);
+      }
+
+      const logs = await prisma.timeLog.findMany({
+        where: logWhere,
+        include: {
+          consultant: { include: { user: true } },
+          project: true
+        },
+        orderBy: { logDate: 'asc' }
       });
 
-    } else if (reportType === 'Sprint Report') {
-      const sprints = await prisma.sprint.findMany({ include: { project: true } });
-      headers = ['Sprint ID', 'Sprint Name', 'Project Name', 'Start Date', 'End Date', 'Status'];
-      rows = sprints.map(s => [s.id, s.name, s.project.name, s.startDate ? s.startDate.toISOString().split('T')[0] : 'N/A', s.endDate ? s.endDate.toISOString().split('T')[0] : 'N/A', s.status]);
+      const getWeekRange = (date) => {
+        const d = new Date(date);
+        const day = d.getDay();
+        const diff = d.getDate() - day + (day === 0 ? -6 : 1);
+        const monday = new Date(d.setDate(diff));
+        monday.setHours(0,0,0,0);
+        const sunday = new Date(monday);
+        sunday.setDate(monday.getDate() + 6);
+        sunday.setHours(23,59,59,999);
+        
+        const monStr = monday.toLocaleDateString('en-GB').replace(/\//g, '-');
+        const sunStr = sunday.toLocaleDateString('en-GB').replace(/\//g, '-');
+        return { key: monday.getTime(), label: `${monStr} To ${sunStr}` };
+      };
 
-    } else if (reportType === 'Task Report') {
-      const tasks = await prisma.task.findMany({ include: { project: true, assignedConsultant: true } });
-      headers = ['Task Code', 'Task Name', 'Project Name', 'Assignee', 'Start Date', 'End Date', 'Status'];
-      rows = tasks.map(t => [t.taskCode, t.name, t.project.name, t.assignedConsultant ? `${t.assignedConsultant.firstName} ${t.assignedConsultant.lastName}` : 'Unassigned', t.startDate ? t.startDate.toISOString().split('T')[0] : 'N/A', t.endDate ? t.endDate.toISOString().split('T')[0] : 'N/A', t.status]);
+      const groups = {};
+      logs.forEach(l => {
+        const cName = `${l.consultant.firstName} ${l.consultant.lastName}`;
+        const { key, label } = getWeekRange(l.logDate);
+        if (!groups[cName]) {
+          groups[cName] = {};
+        }
+        if (!groups[cName][key]) {
+          groups[cName][key] = {
+            label,
+            hours: 0,
+            projects: new Set(),
+            logsCount: 0
+          };
+        }
+        groups[cName][key].hours += l.hours;
+        groups[cName][key].projects.add(l.project.name);
+        groups[cName][key].logsCount += 1;
+      });
 
-    } else if (reportType === 'Customer Report') {
-      const customers = await prisma.customer.findMany({ include: { projects: true } });
-      headers = ['Customer ID', 'Customer Name', 'Category', 'Contact Person', 'Email', 'Mobile', 'City', 'Country', 'Active Projects', 'Status'];
-      rows = customers.map(c => [c.id, c.name, c.category || '', c.contactPerson || '', c.email || '', c.mobile || '', c.city || '', c.country || '', c.projects.filter(p => p.status === 'Active').length, c.status]);
+      headers = ['Consultant Name', 'Week Period', 'Total Hours Logged', 'Projects Worked On', 'Logs Count'];
+      const finalRows = [];
+      const consultantSummary = [];
 
-    } else if (reportType === 'Consultant Report') {
-      const consultants = await prisma.consultant.findMany({ include: { user: { include: { roles: { include: { role: true } } } }, timeLogs: true } });
-      headers = ['ID', 'Email', 'First Name', 'Last Name', 'Mobile', 'Designation', 'Department', 'Roles', 'Rate/Month (INR)', 'Logged Hrs', 'Status'];
-      rows = consultants.map(c => [c.id, c.user.email, c.firstName, c.lastName, c.mobile || '', c.designation || '', c.department || '', c.user.roles.map(ur => ur.role.name).join(' | '), c.ratePerMonth || 0, c.timeLogs.reduce((s, l) => s + l.hours, 0), c.status]);
+      Object.keys(groups).sort().forEach(cName => {
+        let totalC = 0;
+        Object.keys(groups[cName]).sort().forEach(wKey => {
+          const w = groups[cName][wKey];
+          totalC += w.hours;
+          finalRows.push([
+            cName,
+            w.label,
+            w.hours,
+            Array.from(w.projects).join(', '),
+            w.logsCount
+          ]);
+        });
+        consultantSummary.push({ consultantName: cName, totalHours: totalC });
+        finalRows.push(['Subtotal', cName, totalC, '', '']);
+      });
 
-    } else if (reportType === 'Time Report') {
-      const logs = await prisma.timeLog.findMany({ include: { consultant: true, project: true, task: true } });
-      headers = ['Log ID', 'Date', 'Consultant', 'Project', 'Task', 'Hours', 'Description'];
-      rows = logs.map(l => [l.id, l.logDate.toISOString().split('T')[0], `${l.consultant.firstName} ${l.consultant.lastName}`, l.project.name, l.task ? l.task.name : 'N/A', l.hours, l.description || '']);
-    } else {
-      return res.status(400).json({ error: 'Unsupported report type' });
+      const totalTimeSpent = logs.reduce((sum, l) => sum + l.hours, 0);
+
+      return res.json({
+        reportType,
+        headers,
+        rows: finalRows,
+        meta: {
+          startDate,
+          endDate,
+          totalTimeSpent,
+          consultantSummary
+        }
+      });
+
+    } else if (reportCode === '106') {
+      if (projectId && projectId !== 'All') {
+        const p = await prisma.project.findUnique({
+          where: { id: projectId },
+          include: {
+            customer: true,
+            manager: true,
+            sprints: { include: { tasks: true } },
+            tasks: { include: { assignedConsultant: true } },
+            timeLogs: { include: { consultant: true } }
+          }
+        });
+        if (!p) return res.status(404).json({ error: 'Project not found' });
+
+        headers = ['Sprint Name', 'Start Date', 'End Date', 'Status', 'Tasks Count', 'Planned Effort (Hrs)', 'Actual Effort (Hrs)'];
+        rows = p.sprints.map(s => {
+          const planned = s.tasks.reduce((sum, t) => sum + (t.plannedEffort || 0), 0);
+          const actual = s.tasks.reduce((sum, t) => sum + (t.actualEffort || 0), 0);
+          return [
+            s.name,
+            s.startDate ? s.startDate.toISOString().split('T')[0] : 'N/A',
+            s.endDate ? s.endDate.toISOString().split('T')[0] : 'N/A',
+            s.status,
+            s.tasks.length,
+            planned,
+            actual
+          ];
+        });
+
+        const actualEffort = p.timeLogs.reduce((sum, l) => sum + l.hours, 0);
+        const taskStatusCounts = {};
+        p.tasks.forEach(t => {
+          const s = t.status || 'TO DO';
+          taskStatusCounts[s] = (taskStatusCounts[s] || 0) + 1;
+        });
+
+        const teamMap = {};
+        p.timeLogs.forEach(l => {
+          const cName = `${l.consultant.firstName} ${l.consultant.lastName}`;
+          teamMap[cName] = (teamMap[cName] || 0) + l.hours;
+        });
+        const teamSummary = Object.keys(teamMap).map(name => ({ name, hours: teamMap[name] }));
+
+        return res.json({
+          reportType,
+          headers,
+          rows,
+          meta: {
+            projectName: p.name,
+            customerName: p.customer.name,
+            managerName: p.manager ? `${p.manager.firstName} ${p.manager.lastName}` : 'N/A',
+            plannedHours: p.plannedEffortHours || 0,
+            actualHours: actualEffort,
+            status: p.status,
+            taskStatusCounts,
+            teamSummary
+          }
+        });
+      } else {
+        // All Projects
+        const projects = await prisma.project.findMany({
+          include: {
+            customer: true,
+            manager: true,
+            sprints: true,
+            tasks: true,
+            timeLogs: true
+          },
+          orderBy: { id: 'asc' }
+        });
+
+        headers = ['Project Name', 'Customer', 'Manager', 'Planned Hours', 'Actual Hours', 'Sprints Count', 'Tasks Count', 'Status'];
+        rows = projects.map(p => {
+          const actual = p.timeLogs.reduce((sum, l) => sum + l.hours, 0);
+          return [
+            p.name,
+            p.customer.name,
+            p.manager ? `${p.manager.firstName} ${p.manager.lastName}` : 'N/A',
+            p.plannedEffortHours || 0,
+            actual,
+            p.sprints.length,
+            p.tasks.length,
+            p.status
+          ];
+        });
+
+        return res.json({
+          reportType,
+          headers,
+          rows,
+          meta: {
+            projectName: 'All Projects',
+            projectSummary: projects.map(p => ({
+              projectName: p.name,
+              planned: p.plannedEffortHours || 0,
+              actual: p.timeLogs.reduce((sum, l) => sum + l.hours, 0)
+            }))
+          }
+        });
+      }
     }
 
     res.json({ reportType, headers, rows });
@@ -2110,11 +2549,72 @@ app.get('/api/reports', authenticateToken, async (req, res) => {
     return res.status(400).json({ error: 'Report type parameter required' });
   }
 
+  // Resolve report code
+  let reportCode = '';
+  if (reportType.startsWith('101')) reportCode = '101';
+  else if (reportType.startsWith('102')) reportCode = '102';
+  else if (reportType.startsWith('103')) reportCode = '103';
+  else if (reportType.startsWith('104')) reportCode = '104';
+  else if (reportType.startsWith('105')) reportCode = '105';
+  else if (reportType.startsWith('106')) reportCode = '106';
+
+  if (!reportCode) {
+    return res.status(400).json({ error: 'Unsupported report type' });
+  }
+
+  // Role-based Access Check
+  const userRoles = req.user.roles || [];
+  const isPMO = userRoles.includes('PMO');
+  const isManager = userRoles.includes('Manager');
+  const isConsultant = userRoles.includes('Consultant');
+
+  const allowedRoles = {
+    '101': ['PMO', 'Manager', 'Consultant'],
+    '102': ['PMO', 'Manager'],
+    '103': ['PMO', 'Manager', 'Consultant'],
+    '104': ['PMO', 'Manager'],
+    '105': ['PMO'],
+    '106': ['PMO']
+  };
+
+  const allowed = allowedRoles[reportCode];
+  if (!allowed || !allowed.some(r => userRoles.includes(r))) {
+    return res.status(403).json({ error: 'Access denied: Insufficient permissions for this report' });
+  }
+
+  // Security bounds helper for project-based access
+  const verifyProjectAccess = async (projId) => {
+    if (!projId) return false;
+    if (isPMO) return true;
+    if (isManager) {
+      const proj = await prisma.project.findFirst({
+        where: {
+          id: projId,
+          OR: [
+            { managerId: req.user.consultantId },
+            { actingManagerId: req.user.consultantId }
+          ]
+        }
+      });
+      return !!proj;
+    }
+    // Consultant
+    const proj = await prisma.project.findFirst({
+      where: {
+        id: projId,
+        consultants: {
+          some: { consultantId: req.user.consultantId }
+        }
+      }
+    });
+    return !!proj;
+  };
+
   try {
     let filename = `${reportType.replace(/\s+/g, '_')}_Report.csv`;
     let csvContent = '';
 
-    if (reportType === '101 - Sprint Plan Report') {
+    if (reportCode === '101') {
       if (!sprintId) return res.status(400).json({ error: 'Sprint ID required' });
       const sprint = await prisma.sprint.findUnique({
         where: { id: parseInt(sprintId) },
@@ -2124,6 +2624,12 @@ app.get('/api/reports', authenticateToken, async (req, res) => {
         }
       });
       if (!sprint) return res.status(404).json({ error: 'Sprint not found' });
+
+      // Security check
+      const hasAccess = await verifyProjectAccess(sprint.projectId);
+      if (!hasAccess) {
+        return res.status(403).json({ error: 'Access denied' });
+      }
 
       let filteredTasks = sprint.tasks || [];
       if (taskType === 'Internal') {
@@ -2138,20 +2644,109 @@ app.get('/api/reports', authenticateToken, async (req, res) => {
         csvContent += `"${t.taskCode || 'N/A'}","${t.name.replace(/"/g, '""')}","${t.taskType || 'External'}","${t.billingType || 'Billable'}",${t.plannedEffort || 0},${t.actualEffort || 0},"${t.status}","${assignee}"\n`;
       });
 
-    } else if (reportType === '103 - Consultant Project Wise Time Report' || reportType === '103 - Consultant Project Wise Time Rep') {
-      if (!consultantId) return res.status(400).json({ error: 'Consultant ID required' });
+    } else if (reportCode === '102') {
       if (!startDate || !endDate) return res.status(400).json({ error: 'Dates required' });
+      const start = new Date(startDate); start.setHours(0,0,0,0);
+      const end = new Date(endDate); end.setHours(23,59,59,999);
 
       const logWhere = {
-        consultantId: parseInt(consultantId),
-        logDate: {
-          gte: new Date(startDate),
-          lte: new Date(endDate)
-        }
+        logDate: { gte: start, lte: end }
       };
 
       if (projectId && projectId !== 'All') {
+        const hasAccess = await verifyProjectAccess(projectId);
+        if (!hasAccess) return res.status(403).json({ error: 'Access denied' });
         logWhere.projectId = projectId;
+      } else {
+        if (!isPMO && isManager) {
+          logWhere.project = {
+            OR: [
+              { managerId: req.user.consultantId },
+              { actingManagerId: req.user.consultantId }
+            ]
+          };
+        }
+      }
+
+      const logs = await prisma.timeLog.findMany({
+        where: logWhere,
+        include: {
+          project: true,
+          task: true,
+          consultant: { include: { user: true } }
+        },
+        orderBy: [
+          { project: { name: 'asc' } },
+          { logDate: 'asc' }
+        ]
+      });
+
+      let filteredLogs = logs;
+      if (taskType === 'Internal') {
+        filteredLogs = logs.filter(l => l.task && l.task.taskType === 'Internal');
+      } else if (taskType === 'External') {
+        filteredLogs = logs.filter(l => !l.task || l.task.taskType === 'External');
+      }
+
+      const projectGroups = {};
+      filteredLogs.forEach(l => {
+        const pName = l.project.name;
+        if (!projectGroups[pName]) {
+          projectGroups[pName] = {
+            totalHours: 0,
+            logs: []
+          };
+        }
+        projectGroups[pName].totalHours += l.hours;
+        projectGroups[pName].logs.push(l);
+      });
+
+      csvContent = 'Project Name,Consultant Email,Task Name,Task Type,Time Spent (In Hours),Log Date\n';
+      Object.keys(projectGroups).sort().forEach(pName => {
+        const group = projectGroups[pName];
+        csvContent += `"Subtotal","${pName}","","",${group.totalHours},""\n`;
+        group.logs.forEach(l => {
+          const dateStr = l.logDate.toLocaleDateString('en-GB').replace(/\//g, '-');
+          csvContent += `"${l.project.name}","${l.consultant.user.email}","${(l.task ? l.task.name : 'N/A').replace(/"/g, '""')}","${l.task ? (l.task.taskType || 'External') : 'External'}",${l.hours},"${dateStr}"\n`;
+        });
+      });
+
+    } else if (reportCode === '103') {
+      let targetConsultantId = consultantId;
+      if (!isPMO && !isManager) {
+        targetConsultantId = String(req.user.consultantId);
+      }
+
+      if (!targetConsultantId) return res.status(400).json({ error: 'Consultant ID required' });
+      if (!startDate || !endDate) return res.status(400).json({ error: 'Dates required' });
+
+      const start = new Date(startDate); start.setHours(0,0,0,0);
+      const end = new Date(endDate); end.setHours(23,59,59,999);
+
+      const logWhere = {
+        consultantId: parseInt(targetConsultantId),
+        logDate: { gte: start, lte: end }
+      };
+
+      if (projectId && projectId !== 'All') {
+        const hasAccess = await verifyProjectAccess(projectId);
+        if (!hasAccess) return res.status(403).json({ error: 'Access denied' });
+        logWhere.projectId = projectId;
+      } else {
+        if (!isPMO && isManager) {
+          logWhere.project = {
+            OR: [
+              { managerId: req.user.consultantId },
+              { actingManagerId: req.user.consultantId }
+            ]
+          };
+        } else if (!isPMO && !isManager) {
+          logWhere.project = {
+            consultants: {
+              some: { consultantId: req.user.consultantId }
+            }
+          };
+        }
       }
 
       const logs = await prisma.timeLog.findMany({
@@ -2188,85 +2783,142 @@ app.get('/api/reports', authenticateToken, async (req, res) => {
       });
 
       csvContent = 'Consultant Email,Project Name,Task Name,Task Type,Time Spent (In Hours),Log Date\n';
-      
       Object.keys(projectGroups).sort().forEach(pName => {
         const group = projectGroups[pName];
         csvContent += `"Subtotal","${pName}","","",${group.totalHours},""\n`;
-        
         group.logs.forEach(l => {
           const dateStr = l.logDate.toLocaleDateString('en-GB').replace(/\//g, '-');
           csvContent += `"${l.consultant.user.email}","${l.project.name}","${(l.task ? l.task.name : 'N/A').replace(/"/g, '""')}","${l.task ? (l.task.taskType || 'External') : 'External'}",${l.hours},"${dateStr}"\n`;
         });
       });
 
-    } else if (reportType === 'Project Report') {
-      const projects = await prisma.project.findMany({
-        include: { customer: true, timeLogs: true }
-      });
-      csvContent = 'Project ID,Project Name,Customer,Billing Type,Project Type,Planned Effort (Hrs),Actual Effort (Hrs),Variance (Hrs),Status\n';
-      projects.forEach(p => {
-        const actual = p.timeLogs.reduce((sum, l) => sum + l.hours, 0);
-        const variance = (p.plannedEffortHours || 0) - actual;
-        csvContent += `"${p.id}","${p.name}","${p.customer.name}","${p.billingType}","${p.projectType}",${p.plannedEffortHours || 0},${actual},${variance},"${p.status}"\n`;
-      });
+    } else if (reportCode === '104') {
+      if (!projectId) return res.status(400).json({ error: 'Project ID required' });
+      const hasAccess = await verifyProjectAccess(projectId);
+      if (!hasAccess) return res.status(403).json({ error: 'Access denied' });
 
-    } else if (reportType === 'Sprint Report') {
-      const sprints = await prisma.sprint.findMany({
-        include: { project: true }
-      });
-      csvContent = 'Sprint ID,Sprint Name,Project Name,Start Date,End Date,Status\n';
-      sprints.forEach(s => {
-        const start = s.startDate ? s.startDate.toISOString().split('T')[0] : 'N/A';
-        const end = s.endDate ? s.endDate.toISOString().split('T')[0] : 'N/A';
-        csvContent += `${s.id},"${s.name}","${s.project.name}",${start},${end},"${s.status}"\n`;
-      });
+      if (sprintId && sprintId !== 'All') {
+        const sprint = await prisma.sprint.findUnique({
+          where: { id: parseInt(sprintId) },
+          include: {
+            tasks: { include: { assignedConsultant: true } }
+          }
+        });
+        if (!sprint) return res.status(404).json({ error: 'Sprint not found' });
 
-    } else if (reportType === 'Task Report') {
-      const tasks = await prisma.task.findMany({
-        include: { project: true, assignedConsultant: true }
-      });
-      csvContent = 'Task ID,Task Name,Project Name,Assignee,Start Date,End Date,Status\n';
-      tasks.forEach(t => {
-        const start = t.startDate ? t.startDate.toISOString().split('T')[0] : 'N/A';
-        const end = t.endDate ? t.endDate.toISOString().split('T')[0] : 'N/A';
-        const assignee = t.assignedConsultant ? `${t.assignedConsultant.firstName} ${t.assignedConsultant.lastName}` : 'Unassigned';
-        csvContent += `"${t.taskCode}","${t.name}","${t.project.name}","${assignee}",${start},${end},"${t.status}"\n`;
-      });
+        csvContent = 'Task Code,Task Name,Assignee,Planned Effort (Hrs),Actual Effort (Hrs),Status,Priority,Category\n';
+        sprint.tasks.forEach(t => {
+          const assignee = t.assignedConsultant ? `${t.assignedConsultant.firstName} ${t.assignedConsultant.lastName}` : 'Unassigned';
+          csvContent += `"${t.taskCode || 'N/A'}","${t.name.replace(/"/g, '""')}","${assignee}",${t.plannedEffort || 0},${t.actualEffort || 0},"${t.status}","${t.priority || 'Medium'}","${t.category || 'Development'}"\n`;
+        });
+      } else {
+        // All sprints
+        const sprints = await prisma.sprint.findMany({
+          where: { projectId },
+          include: { tasks: true }
+        });
+        csvContent = 'Sprint Name,Start Date,End Date,Status,Tasks Count,Planned Effort (Hrs),Actual Effort (Hrs)\n';
+        sprints.forEach(s => {
+          const pEffort = s.tasks.reduce((sum, t) => sum + (t.plannedEffort || 0), 0);
+          const aEffort = s.tasks.reduce((sum, t) => sum + (t.actualEffort || 0), 0);
+          const start = s.startDate ? s.startDate.toISOString().split('T')[0] : 'N/A';
+          const end = s.endDate ? s.endDate.toISOString().split('T')[0] : 'N/A';
+          csvContent += `"${s.name}",${start},${end},"${s.status}",${s.tasks.length},${pEffort},${aEffort}\n`;
+        });
+      }
 
-    } else if (reportType === 'Customer Report') {
-      const customers = await prisma.customer.findMany({
-        include: { projects: true }
-      });
-      csvContent = 'Customer ID,Customer Name,Category,Contact Person,Email,Mobile,City,Country,Active ProjectsCount,Status\n';
-      customers.forEach(c => {
-        const activeProjs = c.projects.filter(p => p.status === 'Active').length;
-        csvContent += `"${c.id}","${c.name}","${c.category || ''}","${c.contactPerson || ''}","${c.email || ''}","${c.mobile || ''}","${c.city || ''}","${c.country || ''}",${activeProjs},"${c.status}"\n`;
-      });
+    } else if (reportCode === '105') {
+      if (!startDate || !endDate) return res.status(400).json({ error: 'Dates required' });
+      const start = new Date(startDate); start.setHours(0,0,0,0);
+      const end = new Date(endDate); end.setHours(23,59,59,999);
 
-    } else if (reportType === 'Consultant Report') {
-      const consultants = await prisma.consultant.findMany({
-        include: { user: { include: { roles: { include: { role: true } } } }, timeLogs: true }
-      });
-      csvContent = 'Consultant ID,Email,First Name,Last Name,Mobile,Designation,Department,Roles,Rate Per Month (INR),Logged Hours,Status\n';
-      consultants.forEach(c => {
-        const roles = c.user.roles.map(ur => ur.role.name).join(' | ');
-        const logged = c.timeLogs.reduce((sum, l) => sum + l.hours, 0);
-        csvContent += `${c.id},"${c.user.email}","${c.firstName}","${c.lastName}","${c.mobile || ''}","${c.designation || ''}","${c.department || ''}","${roles}",${c.ratePerMonth || 0},${logged},"${c.status}"\n`;
-      });
+      const logWhere = {
+        logDate: { gte: start, lte: end }
+      };
+      if (consultantId && consultantId !== 'All') {
+        logWhere.consultantId = parseInt(consultantId);
+      }
 
-    } else if (reportType === 'Time Report') {
       const logs = await prisma.timeLog.findMany({
-        include: { consultant: true, project: true, task: true }
+        where: logWhere,
+        include: {
+          consultant: { include: { user: true } },
+          project: true
+        },
+        orderBy: { logDate: 'asc' }
       });
-      csvContent = 'Log ID,Date,Consultant Name,Project Name,Task Name,Hours Logged,Description\n';
+
+      const getWeekRange = (date) => {
+        const d = new Date(date);
+        const day = d.getDay();
+        const diff = d.getDate() - day + (day === 0 ? -6 : 1);
+        const monday = new Date(d.setDate(diff));
+        monday.setHours(0,0,0,0);
+        const sunday = new Date(monday);
+        sunday.setDate(monday.getDate() + 6);
+        sunday.setHours(23,59,59,999);
+        
+        const monStr = monday.toLocaleDateString('en-GB').replace(/\//g, '-');
+        const sunStr = sunday.toLocaleDateString('en-GB').replace(/\//g, '-');
+        return { key: monday.getTime(), label: `${monStr} To ${sunStr}` };
+      };
+
+      const groups = {};
       logs.forEach(l => {
-        const date = l.logDate.toISOString().split('T')[0];
-        const consultant = `${l.consultant.firstName} ${l.consultant.lastName}`;
-        const task = l.task ? l.task.name : 'N/A';
-        csvContent += `${l.id},${date},"${consultant}","${l.project.name}","${task}",${l.hours},"${(l.description || '').replace(/"/g, '""')}"\n`;
+        const cName = `${l.consultant.firstName} ${l.consultant.lastName}`;
+        const { key, label } = getWeekRange(l.logDate);
+        if (!groups[cName]) groups[cName] = {};
+        if (!groups[cName][key]) {
+          groups[cName][key] = {
+            label,
+            hours: 0,
+            projects: new Set(),
+            logsCount: 0
+          };
+        }
+        groups[cName][key].hours += l.hours;
+        groups[cName][key].projects.add(l.project.name);
+        groups[cName][key].logsCount += 1;
       });
-    } else {
-      return res.status(400).json({ error: 'Unsupported report type' });
+
+      csvContent = 'Consultant Name,Week Period,Total Hours Logged,Projects Worked On,Logs Count\n';
+      Object.keys(groups).sort().forEach(cName => {
+        let totalC = 0;
+        Object.keys(groups[cName]).sort().forEach(wKey => {
+          const w = groups[cName][wKey];
+          totalC += w.hours;
+          csvContent += `"${cName}","${w.label}",${w.hours},"${Array.from(w.projects).join(', ').replace(/"/g, '""')}",${w.logsCount}\n`;
+        });
+        csvContent += `"Subtotal","${cName}",${totalC},"",""\n`;
+      });
+
+    } else if (reportCode === '106') {
+      if (projectId && projectId !== 'All') {
+        const p = await prisma.project.findUnique({
+          where: { id: projectId },
+          include: { sprints: { include: { tasks: true } } }
+        });
+        if (!p) return res.status(404).json({ error: 'Project not found' });
+
+        csvContent = 'Sprint Name,Start Date,End Date,Status,Tasks Count,Planned Effort (Hrs),Actual Effort (Hrs)\n';
+        p.sprints.forEach(s => {
+          const planned = s.tasks.reduce((sum, t) => sum + (t.plannedEffort || 0), 0);
+          const actual = s.tasks.reduce((sum, t) => sum + (t.actualEffort || 0), 0);
+          const start = s.startDate ? s.startDate.toISOString().split('T')[0] : 'N/A';
+          const end = s.endDate ? s.endDate.toISOString().split('T')[0] : 'N/A';
+          csvContent += `"${s.name}",${start},${end},"${s.status}",${s.tasks.length},${planned},${actual}\n`;
+        });
+      } else {
+        const projects = await prisma.project.findMany({
+          include: { customer: true, manager: true, sprints: true, tasks: true, timeLogs: true }
+        });
+        csvContent = 'Project Name,Customer,Manager,Planned Hours,Actual Hours,Sprints Count,Tasks Count,Status\n';
+        projects.forEach(p => {
+          const actual = p.timeLogs.reduce((sum, l) => sum + l.hours, 0);
+          const manager = p.manager ? `${p.manager.firstName} ${p.manager.lastName}` : 'N/A';
+          csvContent += `"${p.name}","${p.customer.name}","${manager}",${p.plannedEffortHours || 0},${actual},${p.sprints.length},${p.tasks.length},"${p.status}"\n`;
+        });
+      }
     }
 
     res.setHeader('Content-Type', 'text/csv');
