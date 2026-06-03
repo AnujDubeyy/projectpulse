@@ -2432,105 +2432,142 @@ app.get('/api/reports/preview', authenticateToken, async (req, res) => {
       });
 
     } else if (reportCode === '106') {
-      if (projectId && projectId !== 'All') {
-        const p = await prisma.project.findUnique({
-          where: { id: projectId },
-          include: {
-            customer: true,
-            manager: true,
-            sprints: { include: { tasks: true } },
-            tasks: { include: { assignedConsultant: true } },
-            timeLogs: { include: { consultant: true } }
-          }
-        });
-        if (!p) return res.status(404).json({ error: 'Project not found' });
-
-        headers = ['Sprint Name', 'Start Date', 'End Date', 'Status', 'Tasks Count', 'Planned Effort (Hrs)', 'Actual Effort (Hrs)'];
-        rows = p.sprints.map(s => {
-          const planned = s.tasks.reduce((sum, t) => sum + (t.plannedEffort || 0), 0);
-          const actual = s.tasks.reduce((sum, t) => sum + (t.actualEffort || 0), 0);
-          return [
-            s.name,
-            s.startDate ? s.startDate.toISOString().split('T')[0] : 'N/A',
-            s.endDate ? s.endDate.toISOString().split('T')[0] : 'N/A',
-            s.status,
-            s.tasks.length,
-            planned,
-            actual
-          ];
-        });
-
-        const actualEffort = p.timeLogs.reduce((sum, l) => sum + l.hours, 0);
-        const taskStatusCounts = {};
-        p.tasks.forEach(t => {
-          const s = t.status || 'TO DO';
-          taskStatusCounts[s] = (taskStatusCounts[s] || 0) + 1;
-        });
-
-        const teamMap = {};
-        p.timeLogs.forEach(l => {
-          const cName = `${l.consultant.firstName} ${l.consultant.lastName}`;
-          teamMap[cName] = (teamMap[cName] || 0) + l.hours;
-        });
-        const teamSummary = Object.keys(teamMap).map(name => ({ name, hours: teamMap[name] }));
-
-        return res.json({
-          reportType,
-          headers,
-          rows,
-          meta: {
-            projectName: p.name,
-            customerName: p.customer.name,
-            managerName: p.manager ? `${p.manager.firstName} ${p.manager.lastName}` : 'N/A',
-            plannedHours: p.plannedEffortHours || 0,
-            actualHours: actualEffort,
-            status: p.status,
-            taskStatusCounts,
-            teamSummary
-          }
-        });
-      } else {
-        // All Projects
-        const projects = await prisma.project.findMany({
-          include: {
-            customer: true,
-            manager: true,
-            sprints: true,
-            tasks: true,
-            timeLogs: true
-          },
-          orderBy: { id: 'asc' }
-        });
-
-        headers = ['Project Name', 'Customer', 'Manager', 'Planned Hours', 'Actual Hours', 'Sprints Count', 'Tasks Count', 'Status'];
-        rows = projects.map(p => {
-          const actual = p.timeLogs.reduce((sum, l) => sum + l.hours, 0);
-          return [
-            p.name,
-            p.customer.name,
-            p.manager ? `${p.manager.firstName} ${p.manager.lastName}` : 'N/A',
-            p.plannedEffortHours || 0,
-            actual,
-            p.sprints.length,
-            p.tasks.length,
-            p.status
-          ];
-        });
-
-        return res.json({
-          reportType,
-          headers,
-          rows,
-          meta: {
-            projectName: 'All Projects',
-            projectSummary: projects.map(p => ({
-              projectName: p.name,
-              planned: p.plannedEffortHours || 0,
-              actual: p.timeLogs.reduce((sum, l) => sum + l.hours, 0)
-            }))
-          }
-        });
+      if (!projectId || projectId === 'All') {
+        return res.status(400).json({ error: 'Project ID is required' });
       }
+      if (!startDate || !endDate) {
+        return res.status(400).json({ error: 'Start Date and End Date are required' });
+      }
+
+      const hasAccess = await verifyProjectAccess(projectId);
+      if (!hasAccess) return res.status(403).json({ error: 'Access denied to this project' });
+
+      const p = await prisma.project.findUnique({
+        where: { id: projectId },
+        include: {
+          customer: true,
+          manager: true
+        }
+      });
+      if (!p) return res.status(404).json({ error: 'Project not found' });
+
+      const sprints = await prisma.sprint.findMany({
+        where: { projectId },
+        orderBy: { id: 'asc' }
+      });
+
+      const start = new Date(startDate); start.setHours(0,0,0,0);
+      const end = new Date(endDate); end.setHours(23,59,59,999);
+
+      const logs = await prisma.timeLog.findMany({
+        where: {
+          projectId,
+          logDate: { gte: start, lte: end }
+        },
+        include: {
+          consultant: { include: { user: true } }
+        }
+      });
+
+      const totalConsumedHours = logs.reduce((sum, l) => sum + l.hours, 0);
+
+      const totalSprints = sprints.length;
+      const completedSprints = sprints.filter(s => {
+        const sStatus = (s.status || '').trim().toUpperCase();
+        return sStatus === 'CLOSED';
+      }).length;
+      const remainingSprints = totalSprints - completedSprints;
+
+      const sprintsData = sprints.map((s, idx) => {
+        const sprintLogs = logs.filter(l => l.sprintId === s.id);
+        const consMap = {};
+        sprintLogs.forEach(l => {
+          const cName = `${l.consultant.firstName} ${l.consultant.lastName}`;
+          consMap[cName] = (consMap[cName] || 0) + l.hours;
+        });
+        const consultantsList = Object.keys(consMap).sort().map(name => ({
+          name,
+          hours: consMap[name]
+        }));
+        const totalHours = sprintLogs.reduce((sum, l) => sum + l.hours, 0);
+        return {
+          sprintNumber: idx + 1,
+          id: s.id,
+          name: s.name,
+          consultants: consultantsList,
+          totalHours
+        };
+      });
+
+      const generalLogs = logs.filter(l => !l.sprintId);
+      let generalSprint = null;
+      if (generalLogs.length > 0) {
+        const consMap = {};
+        generalLogs.forEach(l => {
+          const cName = `${l.consultant.firstName} ${l.consultant.lastName}`;
+          consMap[cName] = (consMap[cName] || 0) + l.hours;
+        });
+        const consultantsList = Object.keys(consMap).sort().map(name => ({
+          name,
+          hours: consMap[name]
+        }));
+        const totalHours = generalLogs.reduce((sum, l) => sum + l.hours, 0);
+        generalSprint = {
+          sprintNumber: null,
+          name: 'Other Tasks (No Sprint)',
+          consultants: consultantsList,
+          totalHours
+        };
+      }
+
+      const totalConsMap = {};
+      logs.forEach(l => {
+        const cName = `${l.consultant.firstName} ${l.consultant.lastName}`;
+        totalConsMap[cName] = (totalConsMap[cName] || 0) + l.hours;
+      });
+      const grandTotalList = Object.keys(totalConsMap).sort().map(name => ({
+        name,
+        hours: totalConsMap[name]
+      }));
+
+      const balanceHours = p.plannedEffortHours ? p.plannedEffortHours - totalConsumedHours : null;
+
+      const formatDateStr = (d) => {
+        if (!d) return 'N/A';
+        const dateObj = new Date(d);
+        if (isNaN(dateObj.getTime())) return 'N/A';
+        return dateObj.toLocaleDateString('en-GB').replace(/\//g, '-');
+      };
+
+      const projectStartDate = formatDateStr(p.startDate);
+      const projectEndDate = formatDateStr(p.endDate);
+
+      headers = ['Consultant Name', 'Total Efforts'];
+      rows = grandTotalList.map(c => [c.name, c.hours.toFixed(2)]);
+
+      return res.json({
+        reportType,
+        headers,
+        rows,
+        meta: {
+          projectName: p.name,
+          projectStartDate,
+          projectEndDate,
+          totalSprints,
+          completedSprints,
+          remainingSprints,
+          plannedHours: p.plannedEffortHours || 0,
+          actualHours: totalConsumedHours,
+          balanceHours: balanceHours !== null ? balanceHours : '',
+          reportStartDate: startDate.split('-').reverse().join('-'),
+          reportEndDate: endDate.split('-').reverse().join('-'),
+          generatedAt: new Date().toLocaleString('en-GB'),
+          sprints: sprintsData,
+          generalSprint,
+          totalProjectTimeSpent: grandTotalList,
+          grandTotalHours: totalConsumedHours
+        }
+      });
     }
 
     res.json({ reportType, headers, rows });
@@ -2893,32 +2930,122 @@ app.get('/api/reports', authenticateToken, async (req, res) => {
       });
 
     } else if (reportCode === '106') {
-      if (projectId && projectId !== 'All') {
-        const p = await prisma.project.findUnique({
-          where: { id: projectId },
-          include: { sprints: { include: { tasks: true } } }
-        });
-        if (!p) return res.status(404).json({ error: 'Project not found' });
-
-        csvContent = 'Sprint Name,Start Date,End Date,Status,Tasks Count,Planned Effort (Hrs),Actual Effort (Hrs)\n';
-        p.sprints.forEach(s => {
-          const planned = s.tasks.reduce((sum, t) => sum + (t.plannedEffort || 0), 0);
-          const actual = s.tasks.reduce((sum, t) => sum + (t.actualEffort || 0), 0);
-          const start = s.startDate ? s.startDate.toISOString().split('T')[0] : 'N/A';
-          const end = s.endDate ? s.endDate.toISOString().split('T')[0] : 'N/A';
-          csvContent += `"${s.name}",${start},${end},"${s.status}",${s.tasks.length},${planned},${actual}\n`;
-        });
-      } else {
-        const projects = await prisma.project.findMany({
-          include: { customer: true, manager: true, sprints: true, tasks: true, timeLogs: true }
-        });
-        csvContent = 'Project Name,Customer,Manager,Planned Hours,Actual Hours,Sprints Count,Tasks Count,Status\n';
-        projects.forEach(p => {
-          const actual = p.timeLogs.reduce((sum, l) => sum + l.hours, 0);
-          const manager = p.manager ? `${p.manager.firstName} ${p.manager.lastName}` : 'N/A';
-          csvContent += `"${p.name}","${p.customer.name}","${manager}",${p.plannedEffortHours || 0},${actual},${p.sprints.length},${p.tasks.length},"${p.status}"\n`;
-        });
+      if (!projectId || projectId === 'All') {
+        return res.status(400).json({ error: 'Project ID is required' });
       }
+      if (!startDate || !endDate) {
+        return res.status(400).json({ error: 'Start Date and End Date are required' });
+      }
+
+      const hasAccess = await verifyProjectAccess(projectId);
+      if (!hasAccess) return res.status(403).json({ error: 'Access denied to this project' });
+
+      const p = await prisma.project.findUnique({
+        where: { id: projectId },
+        include: {
+          customer: true,
+          manager: true
+        }
+      });
+      if (!p) return res.status(404).json({ error: 'Project not found' });
+
+      const sprints = await prisma.sprint.findMany({
+        where: { projectId },
+        orderBy: { id: 'asc' }
+      });
+
+      const start = new Date(startDate); start.setHours(0,0,0,0);
+      const end = new Date(endDate); end.setHours(23,59,59,999);
+
+      const logs = await prisma.timeLog.findMany({
+        where: {
+          projectId,
+          logDate: { gte: start, lte: end }
+        },
+        include: {
+          consultant: { include: { user: true } }
+        }
+      });
+
+      const totalConsumedHours = logs.reduce((sum, l) => sum + l.hours, 0);
+
+      const totalSprints = sprints.length;
+      const completedSprints = sprints.filter(s => {
+        const sStatus = (s.status || '').trim().toUpperCase();
+        return sStatus === 'CLOSED';
+      }).length;
+      const remainingSprints = totalSprints - completedSprints;
+
+      const formatDateStr = (d) => {
+        if (!d) return 'N/A';
+        const dateObj = new Date(d);
+        if (isNaN(dateObj.getTime())) return 'N/A';
+        return dateObj.toLocaleDateString('en-GB').replace(/\//g, '-');
+      };
+
+      const projectStartDate = formatDateStr(p.startDate);
+      const projectEndDate = formatDateStr(p.endDate);
+
+      const balanceHours = p.plannedEffortHours ? p.plannedEffortHours - totalConsumedHours : null;
+
+      csvContent = 'Project Status Report\n';
+      csvContent += `Total Time Spent: ${totalConsumedHours.toFixed(2)} Hrs\n`;
+      csvContent += `Report Period: ${startDate.split('-').reverse().join('-')} To ${endDate.split('-').reverse().join('-')} (Generated On: ${new Date().toLocaleDateString('en-GB')})\n\n`;
+
+      csvContent += 'Project Name,Start Date,End Date\n';
+      csvContent += `"${p.name}","${projectStartDate}","${projectEndDate}"\n\n`;
+
+      csvContent += 'Sprint Metrics Summary\n';
+      csvContent += `Total Sprints,${totalSprints},Total Estimated Project Hrs,${p.plannedEffortHours || ''}\n`;
+      csvContent += `Completed Sprints,${completedSprints},Total Consumed Hrs,${totalConsumedHours.toFixed(2)}\n`;
+      csvContent += `Remaining Sprints,${remainingSprints},Balance Remaining Hrs,${balanceHours !== null ? balanceHours.toFixed(2) : ''}\n\n`;
+
+      sprints.forEach((s, idx) => {
+        const sprintLogs = logs.filter(l => l.sprintId === s.id);
+        const consMap = {};
+        sprintLogs.forEach(l => {
+          const cName = `${l.consultant.firstName} ${l.consultant.lastName}`;
+          consMap[cName] = (consMap[cName] || 0) + l.hours;
+        });
+
+        csvContent += `Sprint-${idx + 1}: ${s.name}\n`;
+        csvContent += 'Consultant Name,Total Efforts\n';
+        Object.keys(consMap).sort().forEach(name => {
+          csvContent += `"${name}",${consMap[name].toFixed(2)}\n`;
+        });
+        const sprintTotal = sprintLogs.reduce((sum, l) => sum + l.hours, 0);
+        csvContent += `Total,${sprintTotal.toFixed(2)}\n\n`;
+      });
+
+      const generalLogs = logs.filter(l => !l.sprintId);
+      if (generalLogs.length > 0) {
+        const consMap = {};
+        generalLogs.forEach(l => {
+          const cName = `${l.consultant.firstName} ${l.consultant.lastName}`;
+          consMap[cName] = (consMap[cName] || 0) + l.hours;
+        });
+
+        csvContent += 'Other Tasks (No Sprint)\n';
+        csvContent += 'Consultant Name,Total Efforts\n';
+        Object.keys(consMap).sort().forEach(name => {
+          csvContent += `"${name}",${consMap[name].toFixed(2)}\n`;
+        });
+        const generalTotal = generalLogs.reduce((sum, l) => sum + l.hours, 0);
+        csvContent += `Total,${generalTotal.toFixed(2)}\n\n`;
+      }
+
+      const totalConsMap = {};
+      logs.forEach(l => {
+        const cName = `${l.consultant.firstName} ${l.consultant.lastName}`;
+        totalConsMap[cName] = (totalConsMap[cName] || 0) + l.hours;
+      });
+
+      csvContent += 'Total Project Time Spent\n';
+      csvContent += 'Consultant Name,Total Efforts\n';
+      Object.keys(totalConsMap).sort().forEach(name => {
+        csvContent += `"${name}",${totalConsMap[name].toFixed(2)}\n`;
+      });
+      csvContent += `Total,${totalConsumedHours.toFixed(2)}\n`;
     }
 
     res.setHeader('Content-Type', 'text/csv');

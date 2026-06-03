@@ -6542,7 +6542,7 @@ function ReportsView({ token, activeRole, user }) {
       .then(data => {
         setProjects(data);
         if (data.length > 0) {
-          if (reportType.startsWith('102') || reportType.startsWith('106')) {
+          if (reportType.startsWith('102')) {
             setSelectedProjectId('All');
           } else {
             setSelectedProjectId(data[0].id);
@@ -6601,8 +6601,8 @@ function ReportsView({ token, activeRole, user }) {
     else if (reportType.startsWith('105')) reportCode = '105';
     else if (reportType.startsWith('106')) reportCode = '106';
 
-    if (['101', '104'].includes(reportCode)) {
-      if (!selectedProjectId) {
+    if (['101', '104', '106'].includes(reportCode)) {
+      if (!selectedProjectId || selectedProjectId === 'All') {
         alert('Please select a project');
         return;
       }
@@ -6611,7 +6611,7 @@ function ReportsView({ token, activeRole, user }) {
         return;
       }
     }
-    if (['102', '103', '105'].includes(reportCode)) {
+    if (['102', '103', '105', '106'].includes(reportCode)) {
       if (!startDate || !endDate) {
         alert('Please select a start date and an end date');
         return;
@@ -7027,94 +7027,132 @@ function ReportsView({ token, activeRole, user }) {
         doc.setFont('Helvetica', 'bold');
         doc.setFontSize(11);
         doc.setTextColor(50, 60, 70);
-        doc.text(`Project Name: ${meta.projectName}`, 14, 28);
-        if (meta.customerName) {
-          doc.text(`Customer Name: ${meta.customerName} | Manager: ${meta.managerName}`, 14, 34);
-          doc.text(`Status: ${meta.status} | Planned Effort: ${meta.plannedHours} Hrs | Actual Effort: ${meta.actualHours} Hrs`, 14, 40);
-        }
+        doc.text(`Total Time Spent: ${meta.actualHours.toFixed(2)} Hrs`, 14, 28);
+        doc.text(`Report Period: ${meta.reportStartDate} To ${meta.reportEndDate}`, 14, 34);
 
+        // Project Metadata Table
         doc.autoTable({
-          head: [previewData.headers],
-          body: previewData.rows,
-          startY: meta.customerName ? 46 : 34,
-          theme: 'striped',
+          head: [['Project Name', 'Start Date', 'End Date']],
+          body: [[meta.projectName, meta.projectStartDate, meta.projectEndDate]],
+          startY: 40,
+          theme: 'grid',
           headStyles: { fillColor: [0, 123, 255], textColor: [255, 255, 255], fontSize: 8.5, fontStyle: 'bold' },
-          bodyStyles: { fontSize: 7.5 },
+          bodyStyles: { fontSize: 8, fontStyle: 'bold' },
           margin: { left: 14, right: 14 }
         });
 
-        // Single Project Team Utilization
-        if (meta.teamSummary) {
-          const finalY = doc.lastAutoTable.finalY + 15;
-          doc.setFont('Helvetica', 'bold');
-          doc.setFontSize(11);
-          doc.setTextColor(33, 37, 41);
-          doc.text('Project Team Utilization:', 14, finalY);
+        // Sprint Metrics Table
+        doc.autoTable({
+          body: [
+            [`Total Sprints: ${meta.totalSprints}`, `Total Estimated Project Hrs : ${meta.plannedHours || ''}`],
+            [`Completed Sprints: ${meta.completedSprints}`, `Total Consumed Hrs : ${meta.actualHours.toFixed(2)}`],
+            [`Remaining Sprints: ${meta.remainingSprints}`, `Balance Remaining Hrs : ${meta.balanceHours !== '' ? Number(meta.balanceHours).toFixed(2) : ''}`]
+          ],
+          startY: doc.lastAutoTable.finalY + 6,
+          theme: 'grid',
+          bodyStyles: { fontSize: 8, fontStyle: 'bold' },
+          margin: { left: 14, right: 14 }
+        });
 
-          let teamY = finalY + 6;
-          doc.setFont('Helvetica', 'normal');
-          doc.setFontSize(9.5);
-          meta.teamSummary.forEach(t => {
-            doc.text(`• ${t.name}: ${t.hours.toFixed(2)} Hours`, 16, teamY);
-            teamY += 6;
+        let currentY = doc.lastAutoTable.finalY + 10;
+
+        // Loop over sprints
+        meta.sprints.forEach((s) => {
+          if (currentY > 250) {
+            doc.addPage();
+            currentY = 20;
+          }
+
+          doc.setFont('Helvetica', 'bold');
+          doc.setFontSize(10);
+          doc.setTextColor(33, 37, 41);
+          doc.text(`Sprint-${s.sprintNumber}: ${s.name}`, 14, currentY);
+
+          const sprintBody = s.consultants.map(c => [c.name, c.hours.toFixed(2)]);
+          sprintBody.push(['Total', s.totalHours.toFixed(2)]);
+
+          doc.autoTable({
+            head: [['Consultant Name', 'Total Efforts']],
+            body: sprintBody,
+            startY: currentY + 3,
+            theme: 'grid',
+            headStyles: { fillColor: [240, 240, 240], textColor: [50, 50, 50], fontSize: 8, fontStyle: 'bold' },
+            bodyStyles: { fontSize: 7.5 },
+            margin: { left: 14, right: 14 },
+            didParseCell: function(data) {
+              if (data.row.index === sprintBody.length - 1) {
+                data.cell.styles.fontStyle = 'bold';
+                data.cell.styles.fillColor = [245, 245, 245];
+              }
+            }
           });
+
+          currentY = doc.lastAutoTable.finalY + 8;
+        });
+
+        // General logs if any
+        if (meta.generalSprint) {
+          if (currentY > 250) {
+            doc.addPage();
+            currentY = 20;
+          }
+
+          doc.setFont('Helvetica', 'bold');
+          doc.setFontSize(10);
+          doc.setTextColor(33, 37, 41);
+          doc.text('Other Tasks (No Sprint)', 14, currentY);
+
+          const generalBody = meta.generalSprint.consultants.map(c => [c.name, c.hours.toFixed(2)]);
+          generalBody.push(['Total', meta.generalSprint.totalHours.toFixed(2)]);
+
+          doc.autoTable({
+            head: [['Consultant Name', 'Total Efforts']],
+            body: generalBody,
+            startY: currentY + 3,
+            theme: 'grid',
+            headStyles: { fillColor: [240, 240, 240], textColor: [50, 50, 50], fontSize: 8, fontStyle: 'bold' },
+            bodyStyles: { fontSize: 7.5 },
+            margin: { left: 14, right: 14 },
+            didParseCell: function(data) {
+              if (data.row.index === generalBody.length - 1) {
+                data.cell.styles.fontStyle = 'bold';
+                data.cell.styles.fillColor = [245, 245, 245];
+              }
+            }
+          });
+
+          currentY = doc.lastAutoTable.finalY + 8;
         }
 
-        // Project Planned vs Actual Chart if All Projects selected
-        if (meta.projectSummary && meta.projectSummary.length > 0) {
-          const finalY = doc.lastAutoTable.finalY + 15;
-          doc.setFont('Helvetica', 'bold');
-          doc.setFontSize(11);
-          doc.setTextColor(33, 37, 41);
-          doc.text('Planned vs Actual Hours', 14, finalY);
-
-          const chartY = finalY + 10;
-          doc.setDrawColor(200, 205, 210);
-          doc.setLineWidth(0.5);
-          doc.line(25, chartY + 10, 25, chartY + 70);
-          doc.line(25, chartY + 70, 185, chartY + 70);
-
-          doc.setFontSize(7.5);
-          doc.setFont('Helvetica', 'normal');
-          doc.setTextColor(120, 125, 130);
-
-          const maxVal = Math.max(80, ...meta.projectSummary.flatMap(p => [p.planned, p.actual]));
-          const yLabels = [0, Math.floor(maxVal * 0.25), Math.floor(maxVal * 0.5), Math.floor(maxVal * 0.75), Math.floor(maxVal)];
-          
-          yLabels.forEach(val => {
-            const yPos = chartY + 70 - (val / maxVal) * 60;
-            doc.text(String(val), 18, yPos + 2.5, { align: 'right' });
-            doc.setDrawColor(240, 242, 244);
-            doc.line(25, yPos, 185, yPos);
-          });
-
-          const totalP = meta.projectSummary.length;
-          const groupWidth = Math.min(22, (140 / totalP) * 0.7);
-          const barWidth = groupWidth * 0.4;
-          const gap = (140 - (groupWidth * totalP)) / (totalP + 1);
-
-          meta.projectSummary.forEach((p, idx) => {
-            const plannedHeight = (p.planned / maxVal) * 60;
-            const actualHeight = (p.actual / maxVal) * 60;
-            const xGroup = 25 + gap + idx * (groupWidth + gap);
-
-            const xPlanned = xGroup;
-            const xActual = xGroup + barWidth + 1;
-            const yPlanned = chartY + 70 - plannedHeight;
-            const yActual = chartY + 70 - actualHeight;
-
-            // Draw Planned bar (grey)
-            doc.setFillColor(200, 200, 200);
-            doc.rect(xPlanned, yPlanned, barWidth, plannedHeight, 'F');
-            // Draw Actual bar (pink/red)
-            doc.setFillColor(255, 107, 139);
-            doc.rect(xActual, yActual, barWidth, actualHeight, 'F');
-
-            const shortName = p.projectName.length > 20 ? p.projectName.substring(0, 17) + '...' : p.projectName;
-            doc.setFontSize(6.5);
-            doc.text(shortName, xGroup + (groupWidth / 2), chartY + 73, { angle: -25, align: 'right' });
-          });
+        // Grand Total Project Time Spent
+        if (currentY > 250) {
+          doc.addPage();
+          currentY = 20;
         }
+
+        doc.setFont('Helvetica', 'bold');
+        doc.setFontSize(10);
+        doc.setTextColor(33, 37, 41);
+        doc.text('Total Project Time Spent', 14, currentY);
+
+        const totalBody = meta.totalProjectTimeSpent.map(c => [c.name, c.hours.toFixed(2)]);
+        totalBody.push(['Total', meta.grandTotalHours.toFixed(2)]);
+
+        doc.autoTable({
+          head: [['Consultant Name', 'Total Efforts']],
+          body: totalBody,
+          startY: currentY + 3,
+          theme: 'grid',
+          headStyles: { fillColor: [230, 235, 245], textColor: [40, 50, 80], fontSize: 8, fontStyle: 'bold' },
+          bodyStyles: { fontSize: 7.5 },
+          margin: { left: 14, right: 14 },
+          didParseCell: function(data) {
+            if (data.row.index === totalBody.length - 1) {
+              data.cell.styles.fontStyle = 'bold';
+              data.cell.styles.fillColor = [230, 235, 245];
+            }
+          }
+        });
       }
 
       doc.save(`${reportType.replace(/\s+/g, '_')}_Report.pdf`);
@@ -7321,7 +7359,7 @@ function ReportsView({ token, activeRole, user }) {
     const showProject = ['101', '102', '103', '104', '106'].includes(reportCode);
     const showSprint = ['101', '104'].includes(reportCode);
     const showConsultant = ['103', '105'].includes(reportCode);
-    const showDates = ['102', '103', '105'].includes(reportCode);
+    const showDates = ['102', '103', '105', '106'].includes(reportCode);
 
     return html`
       <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -7351,8 +7389,8 @@ function ReportsView({ token, activeRole, user }) {
               required
               class="bg-slate-50 border border-slate-200 text-slate-800 font-semibold text-xs px-3 py-2.5 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#007bff]/20"
             >
-              ${['102', '103', '106'].includes(reportCode) && html`<option value="All">All Projects</option>`}
-              ${(reportCode === '101' || reportCode === '104') && html`<option value="">Select Project</option>`}
+              ${['102', '103'].includes(reportCode) && html`<option value="All">All Projects</option>`}
+              ${['101', '104', '106'].includes(reportCode) && html`<option value="">Select Project</option>`}
               ${projects.map(p => html`<option key=${p.id} value=${p.id}>${p.id} - ${p.name}</option>`)}
             </select>
           </div>
@@ -7817,76 +7855,145 @@ function ReportsView({ token, activeRole, user }) {
         `;
       case '106':
         return html`
-          <div class="flex flex-col space-y-8">
-            <div class="flex flex-col items-center justify-center text-center space-y-3 pb-8 border-b border-slate-100">
+          <div class="flex flex-col space-y-6">
+            <div class="flex flex-col items-center justify-center text-center space-y-2 pb-6 border-b border-slate-100">
               <h3 class="text-3xl font-black text-slate-800 font-outfit uppercase">Project Status Report</h3>
-              <h4 class="text-xl font-bold text-slate-600 font-outfit">
-                Project Name: <span class="text-[#007bff]">${previewData.meta.projectName}</span>
-              </h4>
-              ${previewData.meta.customerName && html`
-                <p class="text-xs font-semibold text-slate-400 uppercase tracking-widest">
-                  Customer: ${previewData.meta.customerName} | Manager: ${previewData.meta.managerName}
-                </p>
-                <span class="px-3 py-1 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600 border border-slate-200">
-                  Status: ${previewData.meta.status} | Planned Effort: ${previewData.meta.plannedHours} Hrs | Actual Effort: ${previewData.meta.actualHours} Hrs
-                </span>
-              `}
+              <div class="text-sm font-bold text-slate-700 font-outfit">
+                Total Time Spent: <span class="text-[#007bff]">${previewData.meta.actualHours.toFixed(2)} Hrs</span>
+              </div>
+              <p class="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+                Report Period: ${previewData.meta.reportStartDate} To ${previewData.meta.reportEndDate} <span class="text-slate-400">(Generated On: ${previewData.meta.generatedAt})</span>
+              </p>
             </div>
 
-            ${previewData.meta.teamSummary && html`
-              <div class="grid grid-cols-1 lg:grid-cols-3 gap-8">
-                <div class="bg-slate-50 border border-slate-200 rounded-xl p-6 font-outfit space-y-4">
-                  <h4 class="font-extrabold text-slate-800 text-sm uppercase tracking-wider">Project Team Utilization</h4>
-                  <div class="space-y-3">
-                    ${previewData.meta.teamSummary.length === 0 ? html`
-                      <span class="text-xs text-slate-400 font-medium">No team logs recorded</span>
-                    ` : previewData.meta.teamSummary.map(t => html`
-                      <div class="flex justify-between items-center text-xs font-semibold">
-                        <span class="text-slate-500 uppercase truncate">${t.name}</span>
-                        <span class="text-slate-800 font-bold font-mono">${t.hours.toFixed(2)} Hours</span>
-                      </div>
-                    `)}
-                  </div>
-                </div>
-
-                <div class="lg:col-span-2 bg-slate-50 border border-slate-200 rounded-xl p-6 font-outfit space-y-4">
-                  <h4 class="font-extrabold text-slate-800 text-sm uppercase tracking-wider">Tasks Status Counts</h4>
-                  <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
-                    ${Object.entries(previewData.meta.taskStatusCounts).map(([status, count]) => html`
-                      <div class="bg-white border border-slate-200 rounded-lg p-4 text-center">
-                        <span class="text-[9px] font-bold text-slate-400 uppercase">${status}</span>
-                        <div class="text-xl font-extrabold text-slate-800 mt-1">${count}</div>
-                      </div>
-                    `)}
-                  </div>
-                </div>
-              </div>
-            `}
-
+            <!-- Table 1: Project metadata -->
             <div class="overflow-x-auto border border-slate-200 rounded-xl">
               <table class="w-full text-left border-collapse font-sans text-xs">
                 <thead>
                   <tr class="bg-slate-100 text-slate-700 font-bold uppercase border-b border-slate-200">
-                    ${previewData.headers.map(h => html`<th class="px-4 py-3">${h}</th>`)}
+                    <th class="px-4 py-2.5 w-1/2">Project Name</th>
+                    <th class="px-4 py-2.5">Start Date</th>
+                    <th class="px-4 py-2.5">End Date</th>
                   </tr>
                 </thead>
-                <tbody class="divide-y divide-slate-100">
-                  ${previewData.rows.length === 0 ? html`
-                    <tr><td colSpan=${previewData.headers.length} class="text-center py-12 text-slate-400 font-medium">No sprints or projects found</td></tr>
-                  ` : previewData.rows.map(row => html`
-                    <tr class="hover:bg-slate-50/40 text-slate-600 font-semibold">
-                      ${row.map(cell => html`<td class="px-4 py-3">${cell}</td>`)}
-                    </tr>
-                  `)}
+                <tbody>
+                  <tr class="text-slate-700 font-bold border-b border-slate-100">
+                    <td class="px-4 py-3 text-slate-800 font-black">${previewData.meta.projectName}</td>
+                    <td class="px-4 py-3">${previewData.meta.projectStartDate}</td>
+                    <td class="px-4 py-3">${previewData.meta.projectEndDate}</td>
+                  </tr>
                 </tbody>
               </table>
             </div>
 
-            ${previewData.meta.projectSummary && html`
-              <div class="lg:col-span-2">
-                ${renderPlannedVsActualChart(previewData.meta.projectSummary)}
+            <!-- Table 2: Sprint Metrics -->
+            <div class="overflow-x-auto border border-slate-200 rounded-xl">
+              <table class="w-full text-left border-collapse font-sans text-xs">
+                <tbody>
+                  <tr class="border-b border-slate-100">
+                    <td class="px-4 py-2.5 font-semibold text-slate-600 w-1/2">Total Sprints: <span class="text-slate-800 font-bold">${previewData.meta.totalSprints}</span></td>
+                    <td class="px-4 py-2.5 font-semibold text-slate-600 w-1/2">Total Estimated Project Hrs : <span class="text-slate-800 font-bold">${previewData.meta.plannedHours || ''}</span></td>
+                  </tr>
+                  <tr class="border-b border-slate-100">
+                    <td class="px-4 py-2.5 font-semibold text-slate-600 w-1/2">Completed Sprints: <span class="text-slate-800 font-bold">${previewData.meta.completedSprints}</span></td>
+                    <td class="px-4 py-2.5 font-semibold text-slate-600 w-1/2">Total Consumed Hrs : <span class="text-slate-800 font-bold">${previewData.meta.actualHours.toFixed(2)}</span></td>
+                  </tr>
+                  <tr>
+                    <td class="px-4 py-2.5 font-semibold text-slate-600 w-1/2">Remaining Sprints: <span class="text-slate-800 font-bold">${previewData.meta.remainingSprints}</span></td>
+                    <td class="px-4 py-2.5 font-semibold text-slate-600 w-1/2">Balance Remaining Hrs : <span class="text-slate-800 font-bold">${previewData.meta.balanceHours !== '' ? Number(previewData.meta.balanceHours).toFixed(2) : ''}</span></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <!-- Loop over Sprints -->
+            ${previewData.meta.sprints.map(s => html`
+              <div class="space-y-2">
+                <h4 class="text-xs font-extrabold text-slate-700 font-outfit uppercase tracking-wider">Sprint-${s.sprintNumber}: ${s.name}</h4>
+                <div class="overflow-x-auto border border-slate-200 rounded-xl">
+                  <table class="w-full text-left border-collapse font-sans text-xs">
+                    <thead>
+                      <tr class="bg-slate-50 text-slate-700 font-bold uppercase border-b border-slate-200">
+                        <th class="px-4 py-2 w-2/3">Consultant Name</th>
+                        <th class="px-4 py-2">Total Efforts</th>
+                      </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-100">
+                      ${s.consultants.length === 0 ? html`
+                        <tr><td colspan="2" class="px-4 py-3 text-center text-slate-400 italic">No efforts logged in this sprint during the selected period</td></tr>
+                      ` : s.consultants.map(c => html`
+                        <tr class="text-slate-600 font-semibold">
+                          <td class="px-4 py-2">${c.name}</td>
+                          <td class="px-4 py-2 font-mono">${c.hours.toFixed(2)}</td>
+                        </tr>
+                      `)}
+                      <tr class="bg-slate-50/50 font-bold text-slate-800">
+                        <td class="px-4 py-2 text-slate-900">Total</td>
+                        <td class="px-4 py-2 font-mono">${s.totalHours.toFixed(2)}</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            `)}
+
+            <!-- General logs -->
+            ${previewData.meta.generalSprint && html`
+              <div class="space-y-2">
+                <h4 class="text-xs font-extrabold text-slate-700 font-outfit uppercase tracking-wider">Other Tasks (No Sprint)</h4>
+                <div class="overflow-x-auto border border-slate-200 rounded-xl">
+                  <table class="w-full text-left border-collapse font-sans text-xs">
+                    <thead>
+                      <tr class="bg-slate-50 text-slate-700 font-bold uppercase border-b border-slate-200">
+                        <th class="px-4 py-2 w-2/3">Consultant Name</th>
+                        <th class="px-4 py-2">Total Efforts</th>
+                      </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-100">
+                      ${previewData.meta.generalSprint.consultants.map(c => html`
+                        <tr class="text-slate-600 font-semibold">
+                          <td class="px-4 py-2">${c.name}</td>
+                          <td class="px-4 py-2 font-mono">${c.hours.toFixed(2)}</td>
+                        </tr>
+                      `)}
+                      <tr class="bg-slate-50/50 font-bold text-slate-800">
+                        <td class="px-4 py-2 text-slate-900">Total</td>
+                        <td class="px-4 py-2 font-mono">${previewData.meta.generalSprint.totalHours.toFixed(2)}</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
               </div>
             `}
+
+            <!-- Table 3: Grand Total Project Time Spent -->
+            <div class="space-y-2">
+              <h4 class="text-xs font-extrabold text-slate-800 font-outfit uppercase tracking-wider">Total Project Time Spent</h4>
+              <div class="overflow-x-auto border border-slate-200 rounded-xl">
+                <table class="w-full text-left border-collapse font-sans text-xs">
+                  <thead>
+                    <tr class="bg-slate-50 text-slate-700 font-bold uppercase border-b border-slate-200">
+                      <th class="px-4 py-2 w-2/3">Consultant Name</th>
+                      <th class="px-4 py-2">Total Efforts</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-slate-100">
+                    ${previewData.meta.totalProjectTimeSpent.length === 0 ? html`
+                      <tr><td colspan="2" class="px-4 py-3 text-center text-slate-400 italic">No efforts logged on this project during the selected period</td></tr>
+                    ` : previewData.meta.totalProjectTimeSpent.map(c => html`
+                      <tr class="text-slate-600 font-semibold">
+                        <td class="px-4 py-2">${c.name}</td>
+                        <td class="px-4 py-2 font-mono">${c.hours.toFixed(2)}</td>
+                      </tr>
+                    `)}
+                    <tr class="bg-slate-100 font-bold text-slate-800">
+                      <td class="px-4 py-2.5 text-slate-900">Total</td>
+                      <td class="px-4 py-2.5 font-mono">${previewData.meta.grandTotalHours.toFixed(2)}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
           </div>
         `;
       default:
@@ -7920,8 +8027,14 @@ function ReportsView({ token, activeRole, user }) {
                 setReportType(val);
                 setIsGenerated(false);
                 setPreviewData({ headers: [], rows: [], meta: null });
-                if (val.startsWith('102') || val.startsWith('106')) {
+                if (val.startsWith('102')) {
                   setSelectedProjectId('All');
+                } else if (val.startsWith('106')) {
+                  if (projects.length > 0) {
+                    setSelectedProjectId(projects[0].id);
+                  } else {
+                    setSelectedProjectId('');
+                  }
                 } else if (projects.length > 0) {
                   setSelectedProjectId(projects[0].id);
                 }
