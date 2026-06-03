@@ -2255,9 +2255,15 @@ app.get('/api/reports/preview', authenticateToken, async (req, res) => {
         });
         if (!sprint) return res.status(404).json({ error: 'Sprint not found' });
 
+        let filteredTasks = sprint.tasks || [];
+        if (taskType === 'Internal') {
+          filteredTasks = filteredTasks.filter(t => t.taskType === 'Internal');
+        } else if (taskType === 'External') {
+          filteredTasks = filteredTasks.filter(t => t.taskType === 'External');
+        }
+
         headers = ['Task Code', 'Task Name', 'Assignee', 'Planned Effort (Hrs)', 'Actual Effort (Hrs)', 'Status', 'Priority', 'Category'];
-        const tasks = sprint.tasks || [];
-        rows = tasks.map(t => [
+        rows = filteredTasks.map(t => [
           t.taskCode || 'N/A',
           t.name,
           t.assignedConsultant ? `${t.assignedConsultant.firstName} ${t.assignedConsultant.lastName}` : 'Unassigned',
@@ -2268,11 +2274,11 @@ app.get('/api/reports/preview', authenticateToken, async (req, res) => {
           t.category || 'Development'
         ]);
 
-        const totalPlanned = tasks.reduce((sum, t) => sum + (t.plannedEffort || 0), 0);
-        const totalActual = tasks.reduce((sum, t) => sum + (t.actualEffort || 0), 0);
+        const totalPlanned = filteredTasks.reduce((sum, t) => sum + (t.plannedEffort || 0), 0);
+        const totalActual = filteredTasks.reduce((sum, t) => sum + (t.actualEffort || 0), 0);
 
         const statusCounts = {};
-        tasks.forEach(t => {
+        filteredTasks.forEach(t => {
           const s = t.status || 'TO DO';
           statusCounts[s] = (statusCounts[s] || 0) + 1;
         });
@@ -2310,14 +2316,20 @@ app.get('/api/reports/preview', authenticateToken, async (req, res) => {
 
         headers = ['Sprint Name', 'Start Date', 'End Date', 'Status', 'Tasks Count', 'Planned Effort (Hrs)', 'Actual Effort (Hrs)'];
         rows = sprints.map(s => {
-          const pEffort = s.tasks.reduce((sum, t) => sum + (t.plannedEffort || 0), 0);
-          const aEffort = s.tasks.reduce((sum, t) => sum + (t.actualEffort || 0), 0);
+          let tasks = s.tasks || [];
+          if (taskType === 'Internal') {
+            tasks = tasks.filter(t => t.taskType === 'Internal');
+          } else if (taskType === 'External') {
+            tasks = tasks.filter(t => t.taskType === 'External');
+          }
+          const pEffort = tasks.reduce((sum, t) => sum + (t.plannedEffort || 0), 0);
+          const aEffort = tasks.reduce((sum, t) => sum + (t.actualEffort || 0), 0);
           return [
             s.name,
             s.startDate ? s.startDate.toISOString().split('T')[0] : 'N/A',
             s.endDate ? s.endDate.toISOString().split('T')[0] : 'N/A',
             s.status,
-            s.tasks.length,
+            tasks.length,
             pEffort,
             aEffort
           ];
@@ -2331,11 +2343,19 @@ app.get('/api/reports/preview', authenticateToken, async (req, res) => {
             sprintName: 'All Sprints',
             projectName: project.name,
             customerName: project.customer.name,
-            sprintsSummary: sprints.map(s => ({
-              name: s.name,
-              planned: s.tasks.reduce((sum, t) => sum + (t.plannedEffort || 0), 0),
-              actual: s.tasks.reduce((sum, t) => sum + (t.actualEffort || 0), 0)
-            }))
+            sprintsSummary: sprints.map(s => {
+              let tasks = s.tasks || [];
+              if (taskType === 'Internal') {
+                tasks = tasks.filter(t => t.taskType === 'Internal');
+              } else if (taskType === 'External') {
+                tasks = tasks.filter(t => t.taskType === 'External');
+              }
+              return {
+                name: s.name,
+                planned: tasks.reduce((sum, t) => sum + (t.plannedEffort || 0), 0),
+                actual: tasks.reduce((sum, t) => sum + (t.actualEffort || 0), 0)
+              };
+            })
           }
         });
       }
@@ -2356,10 +2376,18 @@ app.get('/api/reports/preview', authenticateToken, async (req, res) => {
         where: logWhere,
         include: {
           consultant: { include: { user: true } },
-          project: true
+          project: true,
+          task: true
         },
         orderBy: { logDate: 'asc' }
       });
+
+      let filteredLogs = logs;
+      if (taskType === 'Internal') {
+        filteredLogs = logs.filter(l => l.task && l.task.taskType === 'Internal');
+      } else if (taskType === 'External') {
+        filteredLogs = logs.filter(l => !l.task || l.task.taskType === 'External');
+      }
 
       const getWeekRange = (date) => {
         const d = new Date(date);
@@ -2377,7 +2405,7 @@ app.get('/api/reports/preview', authenticateToken, async (req, res) => {
       };
 
       const groups = {};
-      logs.forEach(l => {
+      filteredLogs.forEach(l => {
         const cName = `${l.consultant.firstName} ${l.consultant.lastName}`;
         const { key, label } = getWeekRange(l.logDate);
         if (!groups[cName]) {
@@ -2417,7 +2445,7 @@ app.get('/api/reports/preview', authenticateToken, async (req, res) => {
         finalRows.push(['Subtotal', cName, totalC, '', '']);
       });
 
-      const totalTimeSpent = logs.reduce((sum, l) => sum + l.hours, 0);
+      const totalTimeSpent = filteredLogs.reduce((sum, l) => sum + l.hours, 0);
 
       return res.json({
         reportType,
@@ -2843,8 +2871,15 @@ app.get('/api/reports', authenticateToken, async (req, res) => {
         });
         if (!sprint) return res.status(404).json({ error: 'Sprint not found' });
 
+        let filteredTasks = sprint.tasks || [];
+        if (taskType === 'Internal') {
+          filteredTasks = filteredTasks.filter(t => t.taskType === 'Internal');
+        } else if (taskType === 'External') {
+          filteredTasks = filteredTasks.filter(t => t.taskType === 'External');
+        }
+
         csvContent = 'Task Code,Task Name,Assignee,Planned Effort (Hrs),Actual Effort (Hrs),Status,Priority,Category\n';
-        sprint.tasks.forEach(t => {
+        filteredTasks.forEach(t => {
           const assignee = t.assignedConsultant ? `${t.assignedConsultant.firstName} ${t.assignedConsultant.lastName}` : 'Unassigned';
           csvContent += `"${t.taskCode || 'N/A'}","${t.name.replace(/"/g, '""')}","${assignee}",${t.plannedEffort || 0},${t.actualEffort || 0},"${t.status}","${t.priority || 'Medium'}","${t.category || 'Development'}"\n`;
         });
@@ -2856,11 +2891,17 @@ app.get('/api/reports', authenticateToken, async (req, res) => {
         });
         csvContent = 'Sprint Name,Start Date,End Date,Status,Tasks Count,Planned Effort (Hrs),Actual Effort (Hrs)\n';
         sprints.forEach(s => {
-          const pEffort = s.tasks.reduce((sum, t) => sum + (t.plannedEffort || 0), 0);
-          const aEffort = s.tasks.reduce((sum, t) => sum + (t.actualEffort || 0), 0);
+          let tasks = s.tasks || [];
+          if (taskType === 'Internal') {
+            tasks = tasks.filter(t => t.taskType === 'Internal');
+          } else if (taskType === 'External') {
+            tasks = tasks.filter(t => t.taskType === 'External');
+          }
+          const pEffort = tasks.reduce((sum, t) => sum + (t.plannedEffort || 0), 0);
+          const aEffort = tasks.reduce((sum, t) => sum + (t.actualEffort || 0), 0);
           const start = s.startDate ? s.startDate.toISOString().split('T')[0] : 'N/A';
           const end = s.endDate ? s.endDate.toISOString().split('T')[0] : 'N/A';
-          csvContent += `"${s.name}",${start},${end},"${s.status}",${s.tasks.length},${pEffort},${aEffort}\n`;
+          csvContent += `"${s.name}",${start},${end},"${s.status}",${tasks.length},${pEffort},${aEffort}\n`;
         });
       }
 
@@ -2880,10 +2921,18 @@ app.get('/api/reports', authenticateToken, async (req, res) => {
         where: logWhere,
         include: {
           consultant: { include: { user: true } },
-          project: true
+          project: true,
+          task: true
         },
         orderBy: { logDate: 'asc' }
       });
+
+      let filteredLogs = logs;
+      if (taskType === 'Internal') {
+        filteredLogs = logs.filter(l => l.task && l.task.taskType === 'Internal');
+      } else if (taskType === 'External') {
+        filteredLogs = logs.filter(l => !l.task || l.task.taskType === 'External');
+      }
 
       const getWeekRange = (date) => {
         const d = new Date(date);
@@ -2901,7 +2950,7 @@ app.get('/api/reports', authenticateToken, async (req, res) => {
       };
 
       const groups = {};
-      logs.forEach(l => {
+      filteredLogs.forEach(l => {
         const cName = `${l.consultant.firstName} ${l.consultant.lastName}`;
         const { key, label } = getWeekRange(l.logDate);
         if (!groups[cName]) groups[cName] = {};

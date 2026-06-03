@@ -7355,7 +7355,7 @@ function ReportsView({ token, activeRole, user }) {
     else if (reportType.startsWith('105')) reportCode = '105';
     else if (reportType.startsWith('106')) reportCode = '106';
 
-    const showTaskType = ['101', '102', '103'].includes(reportCode);
+    const showTaskType = ['101', '102', '103', '104', '105'].includes(reportCode);
     const showProject = ['101', '102', '103', '104', '106'].includes(reportCode);
     const showSprint = ['101', '104'].includes(reportCode);
     const showConsultant = ['103', '105'].includes(reportCode);
