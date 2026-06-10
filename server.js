@@ -157,23 +157,53 @@ app.get('/api/dashboard', authenticateToken, async (req, res) => {
         }
       });
 
-      // Project Vs Time for personal logs
-      const logs = await prisma.timeLog.findMany({
-        where: { consultantId },
-        include: { project: true }
+      // Project Vs Time for active projects the consultant is involved in
+      const activeProjects = await prisma.project.findMany({
+        where: {
+          status: 'Active',
+          consultants: { some: { consultantId } }
+        },
+        include: {
+          customer: true,
+          consultants: {
+            include: {
+              consultant: {
+                include: {
+                  user: true
+                }
+              }
+            }
+          },
+          timeLogs: true
+        }
       });
-      const projMap = {};
-      logs.forEach(log => {
-        const pId = log.projectId;
-        const pName = log.project.name;
-        if (!projMap[pId]) projMap[pId] = { name: pName, hours: 0 };
-        projMap[pId].hours += log.hours;
+
+      projectVsTime = activeProjects.map(p => {
+        const totalHours = p.timeLogs.reduce((sum, l) => sum + l.hours, 0);
+        const myHours = p.timeLogs
+          .filter(l => l.consultantId === consultantId)
+          .reduce((sum, l) => sum + l.hours, 0);
+
+        const consultantsInvolved = p.consultants.map(pc => ({
+          id: pc.consultant.id,
+          firstName: pc.consultant.firstName,
+          lastName: pc.consultant.lastName,
+          email: pc.consultant.user.email,
+          designation: pc.consultant.designation || 'Consultant'
+        }));
+
+        return {
+          projectId: p.id,
+          projectName: p.name,
+          startDate: p.startDate,
+          endDate: p.endDate,
+          hours: totalHours,
+          totalHours,
+          myHours,
+          consultants: consultantsInvolved,
+          customerSignOff: p.customer ? p.customer.signOff : 'No'
+        };
       });
-      projectVsTime = Object.keys(projMap).map(k => ({
-        projectId: k,
-        projectName: projMap[k].name,
-        hours: projMap[k].hours
-      }));
 
     } else {
       // Managers and PMO see global org metrics
@@ -198,17 +228,48 @@ app.get('/api/dashboard', authenticateToken, async (req, res) => {
         }
       });
 
-      // Global Project Vs Time (every project's sum)
-      const allProjects = await prisma.project.findMany({
-        include: { timeLogs: true }
+      // Global Project Vs Time (every active project's sum)
+      const allActiveProjects = await prisma.project.findMany({
+        where: { status: 'Active' },
+        include: {
+          customer: true,
+          consultants: {
+            include: {
+              consultant: {
+                include: {
+                  user: true
+                }
+              }
+            }
+          },
+          timeLogs: true
+        }
       });
       
-      projectVsTime = allProjects.map(p => {
-        const hours = p.timeLogs.reduce((sum, l) => sum + l.hours, 0);
+      projectVsTime = allActiveProjects.map(p => {
+        const totalHours = p.timeLogs.reduce((sum, l) => sum + l.hours, 0);
+        const myHours = p.timeLogs
+          .filter(l => l.consultantId === consultantId)
+          .reduce((sum, l) => sum + l.hours, 0);
+
+        const consultantsInvolved = p.consultants.map(pc => ({
+          id: pc.consultant.id,
+          firstName: pc.consultant.firstName,
+          lastName: pc.consultant.lastName,
+          email: pc.consultant.user.email,
+          designation: pc.consultant.designation || 'Consultant'
+        }));
+
         return {
           projectId: p.id,
           projectName: p.name,
-          hours: hours
+          startDate: p.startDate,
+          endDate: p.endDate,
+          hours: totalHours,
+          totalHours,
+          myHours,
+          consultants: consultantsInvolved,
+          customerSignOff: p.customer ? p.customer.signOff : 'No'
         };
       });
     }
@@ -399,10 +460,14 @@ app.post('/api/customers', authenticateToken, async (req, res) => {
     return res.status(403).json({ error: 'Unauthorized. PMO role required.' });
   }
 
-  const { name, category, contactPerson, email, mobile, country, state, city, address, status, description, consultantIds } = req.body;
+  const { id, name, category, contactPerson, email, mobile, country, state, city, address, status, description, consultantIds, signOff } = req.body;
 
   if (!name) {
     return res.status(400).json({ error: 'Customer Name is required' });
+  }
+
+  if (id && id.trim().toUpperCase() === 'RAPIDO') {
+    return res.status(400).json({ error: 'Customer ID cannot be RAPIDO.' });
   }
 
   if (!consultantIds || !Array.isArray(consultantIds) || consultantIds.length === 0) {
@@ -410,24 +475,34 @@ app.post('/api/customers', authenticateToken, async (req, res) => {
   }
 
   try {
-    // Generate unique Customer ID by the site itself (e.g. C035)
-    const customers = await prisma.customer.findMany({
-      select: { id: true }
-    });
-
-    let maxNum = 0;
-    customers.forEach(c => {
-      if (c.id && c.id.startsWith('C')) {
-        const numStr = c.id.slice(1);
-        const parsed = parseInt(numStr, 10);
-        if (!isNaN(parsed) && parsed > maxNum) {
-          maxNum = parsed;
-        }
+    let generatedId = '';
+    if (id && id.trim()) {
+      const trimmedId = id.trim();
+      const existing = await prisma.customer.findUnique({ where: { id: trimmedId } });
+      if (existing) {
+        return res.status(400).json({ error: 'Customer ID is already in use' });
       }
-    });
+      generatedId = trimmedId;
+    } else {
+      // Generate unique Customer ID by the site itself (e.g. C035)
+      const customers = await prisma.customer.findMany({
+        select: { id: true }
+      });
 
-    const nextNum = maxNum + 1;
-    const generatedId = `C${String(nextNum).padStart(3, '0')}`;
+      let maxNum = 0;
+      customers.forEach(c => {
+        if (c.id && c.id.startsWith('C')) {
+          const numStr = c.id.slice(1);
+          const parsed = parseInt(numStr, 10);
+          if (!isNaN(parsed) && parsed > maxNum) {
+            maxNum = parsed;
+          }
+        }
+      });
+
+      const nextNum = maxNum + 1;
+      generatedId = `C${String(nextNum).padStart(3, '0')}`;
+    }
 
     const created = await prisma.$transaction(async (tx) => {
       const cust = await tx.customer.create({
@@ -443,7 +518,8 @@ app.post('/api/customers', authenticateToken, async (req, res) => {
           city: city || null,
           address: address || null,
           status: status || 'Active',
-          description: description || null
+          description: description || null,
+          signOff: signOff || 'No'
         }
       });
 
@@ -476,7 +552,15 @@ app.put('/api/customers/:id', authenticateToken, async (req, res) => {
     return res.status(403).json({ error: 'Unauthorized. PMO role required.' });
   }
 
-  const { name, category, contactPerson, email, mobile, country, state, city, address, status, description, consultantIds } = req.body;
+  const { id, name, category, contactPerson, email, mobile, country, state, city, address, status, description, consultantIds, signOff } = req.body;
+
+  if (req.params.id && req.params.id.trim().toUpperCase() === 'RAPIDO') {
+    return res.status(400).json({ error: 'Customer ID cannot be RAPIDO.' });
+  }
+
+  if (id && id.trim().toUpperCase() === 'RAPIDO') {
+    return res.status(400).json({ error: 'Customer ID cannot be RAPIDO.' });
+  }
 
   if (consultantIds !== undefined) {
     if (!Array.isArray(consultantIds) || consultantIds.length === 0) {
@@ -498,6 +582,7 @@ app.put('/api/customers/:id', authenticateToken, async (req, res) => {
     if (address !== undefined) dataUpdate.address = address;
     if (status !== undefined) dataUpdate.status = status;
     if (description !== undefined) dataUpdate.description = description;
+    if (signOff !== undefined) dataUpdate.signOff = signOff;
 
     const updated = await prisma.$transaction(async (tx) => {
       const cust = await tx.customer.update({
@@ -1091,20 +1176,48 @@ app.post('/api/projects', authenticateToken, async (req, res) => {
     return res.status(403).json({ error: 'Unauthorized. PMO role required to create projects.' });
   }
 
-  const { id, name, customerId, startDate, endDate, billingType, projectType, status, actingManagerId, managerId, plannedEffortHours, salesOrderNumber, overheadPerPersonMonth, description } = req.body;
+  const { name, customerId, startDate, endDate, billingType, projectType, status, actingManagerId, managerId, plannedEffortHours, salesOrderNumber, overheadPerPersonMonth, description } = req.body;
 
-  if (!id || !name || !customerId || !startDate || !endDate || !billingType || !projectType || !status || !managerId) {
-    return res.status(400).json({ error: 'Project ID, Project Name, Customer, Start Date, End Date, Billing Type, Type, Status, and Manager are required.' });
+  if (!name || !customerId || !startDate || !endDate || !billingType || !projectType || !status || !managerId) {
+    return res.status(400).json({ error: 'Project Name, Customer, Start Date, End Date, Billing Type, Type, Status, and Manager are required.' });
   }
 
   try {
-    const existing = await prisma.project.findUnique({ where: { id } });
+    // 1. Fetch all projects to compute next project counter
+    const projects = await prisma.project.findMany({ select: { id: true } });
+    let maxCounter = 0;
+    for (const p of projects) {
+      const match = p.id.match(/^[pP](\d+)/);
+      if (match) {
+        const num = parseInt(match[1], 10);
+        if (num > maxCounter) {
+          maxCounter = num;
+        }
+      }
+    }
+    const nextCounter = Math.max(projects.length + 1, maxCounter + 1);
+
+    // 2. Validate / auto-generate Sales Order (SO) Number
+    let soNum = salesOrderNumber || null;
+    if (billingType === 'Billable') {
+      if (!soNum || !soNum.trim()) {
+        return res.status(400).json({ error: 'Sales Order (SO) Number is required for Billable projects.' });
+      }
+      soNum = soNum.trim();
+    } else if (billingType === 'Non-Billable') {
+      soNum = `Non-Billable${nextCounter}`;
+    }
+
+    // 3. Construct generated Project ID
+    const generatedId = `P${nextCounter}`;
+
+    const existing = await prisma.project.findUnique({ where: { id: generatedId } });
     if (existing) {
-      return res.status(400).json({ error: 'Project ID is already in use by another project.' });
+      return res.status(400).json({ error: `Project ID ${generatedId} is already in use.` });
     }
 
     const dataCreate = {
-      id,
+      id: generatedId,
       name,
       customerId,
       billingType,
@@ -1113,7 +1226,7 @@ app.post('/api/projects', authenticateToken, async (req, res) => {
       startDate: startDate ? new Date(startDate) : null,
       endDate: endDate ? new Date(endDate) : null,
       description: description || null,
-      salesOrderNumber: salesOrderNumber || null,
+      salesOrderNumber: soNum,
     };
 
     if (actingManagerId !== undefined) {
@@ -1133,9 +1246,63 @@ app.post('/api/projects', authenticateToken, async (req, res) => {
       dataCreate.overheadPerPersonMonth = (!isNaN(parsed) && parsed !== null) ? parsed : null;
     }
 
-    const newProject = await prisma.project.create({
-      data: dataCreate,
-      include: { customer: true }
+    const newProject = await prisma.$transaction(async (tx) => {
+      const proj = await tx.project.create({
+        data: dataCreate,
+        include: { customer: true }
+      });
+
+      if (proj.startDate && proj.endDate) {
+        const pStart = new Date(proj.startDate.getTime());
+        pStart.setUTCHours(0, 0, 0, 0);
+        const pEnd = new Date(proj.endDate.getTime());
+        pEnd.setUTCHours(0, 0, 0, 0);
+
+        let sprintNo = 1;
+        let currentStart = new Date(pStart.getTime());
+        const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+        while (currentStart <= pEnd) {
+          const currentYear = currentStart.getUTCFullYear();
+          const currentMonth = currentStart.getUTCMonth();
+          const currentDay = currentStart.getUTCDate();
+
+          let naturalSprintEnd;
+          if (currentDay <= 15) {
+            naturalSprintEnd = new Date(Date.UTC(currentYear, currentMonth, 15));
+          } else {
+            naturalSprintEnd = new Date(Date.UTC(currentYear, currentMonth + 1, 0));
+          }
+
+          const actualSprintEnd = new Date(Math.min(naturalSprintEnd.getTime(), pEnd.getTime()));
+
+          const startDay = currentStart.getUTCDate();
+          const startMonth = months[currentStart.getUTCMonth()];
+          const endDay = actualSprintEnd.getUTCDate();
+          const endMonth = months[actualSprintEnd.getUTCMonth()];
+          const endYear = String(actualSprintEnd.getUTCFullYear()).slice(-2);
+
+          const sprintCode = `${proj.id}-SP-${sprintNo}`;
+          const generatedName = `${sprintNo}-${proj.id}-${startDay}${startMonth}-${endDay}${endMonth}${endYear}`;
+
+          await tx.sprint.create({
+            data: {
+              sprintCode,
+              name: generatedName,
+              projectId: proj.id,
+              startDate: currentStart,
+              endDate: actualSprintEnd,
+              status: 'NEW'
+            }
+          });
+
+          // Move currentStart to actualSprintEnd + 1 day
+          currentStart = new Date(actualSprintEnd.getTime());
+          currentStart.setUTCDate(currentStart.getUTCDate() + 1);
+          sprintNo++;
+        }
+      }
+      return proj;
     });
 
     res.json(newProject);
@@ -1165,12 +1332,35 @@ app.put('/api/projects/:id', authenticateToken, async (req, res) => {
       return res.status(403).json({ error: 'Unauthorized. Only the Portfolio Management Office (PMO) or the assigned Project Manager can edit this project.' });
     }
 
+    const effectiveBillingType = billingType !== undefined ? billingType : project.billingType;
+    let effectiveSalesOrderNumber = salesOrderNumber !== undefined ? salesOrderNumber : project.salesOrderNumber;
+
+    if (effectiveBillingType === 'Billable') {
+      if (!effectiveSalesOrderNumber || !effectiveSalesOrderNumber.trim()) {
+        return res.status(400).json({ error: 'Sales Order (SO) Number is required for Billable projects.' });
+      }
+      effectiveSalesOrderNumber = effectiveSalesOrderNumber.trim();
+    } else if (effectiveBillingType === 'Non-Billable') {
+      let counter = 1;
+      const match = project.id.match(/^[pP](\d+)/);
+      if (match) {
+        counter = parseInt(match[1], 10);
+      } else {
+        const numMatch = project.id.match(/\d+/);
+        if (numMatch) {
+          counter = parseInt(numMatch[0], 10);
+        }
+      }
+      effectiveSalesOrderNumber = `Non-Billable${counter}`;
+    }
+
     let dataUpdate = {};
     if (name !== undefined) dataUpdate.name = name;
     if (customerId !== undefined) dataUpdate.customerId = customerId;
     if (startDate !== undefined) dataUpdate.startDate = startDate ? new Date(startDate) : null;
     if (endDate !== undefined) dataUpdate.endDate = endDate ? new Date(endDate) : null;
-    if (billingType !== undefined) dataUpdate.billingType = billingType;
+    dataUpdate.billingType = effectiveBillingType;
+    dataUpdate.salesOrderNumber = effectiveSalesOrderNumber;
     if (projectType !== undefined) dataUpdate.projectType = projectType;
     if (status !== undefined) dataUpdate.status = status;
     
@@ -1191,7 +1381,6 @@ app.put('/api/projects/:id', authenticateToken, async (req, res) => {
       dataUpdate.overheadPerPersonMonth = (!isNaN(parsed) && parsed !== null) ? parsed : null;
     }
     if (description !== undefined) dataUpdate.description = description;
-    if (salesOrderNumber !== undefined) dataUpdate.salesOrderNumber = salesOrderNumber;
 
     const updated = await prisma.project.update({
       where: { id: req.params.id },

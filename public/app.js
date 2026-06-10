@@ -7,6 +7,196 @@ const { useState, useEffect, useMemo, useRef } = React;
 
 const API_BASE = '/api';
 
+const globalFormatDate = (dateVal) => {
+  if (!dateVal) return '';
+  const d = new Date(dateVal);
+  if (isNaN(d.getTime())) return 'N/A';
+  const dd = String(d.getDate()).padStart(2, '0');
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const yyyy = d.getFullYear();
+  return `${dd}/${mm}/${yyyy}`;
+};
+
+function DatePicker({ value, onChange, placeholder = 'DD/MM/YYYY' }) {
+  const parseVal = (val) => {
+    if (!val) return null;
+    let parts;
+    if (val.includes('/')) {
+      parts = val.split('/');
+      const d = parseInt(parts[0], 10);
+      const m = parseInt(parts[1], 10) - 1;
+      const y = parseInt(parts[2], 10);
+      return new Date(y, m, d);
+    } else if (val.includes('-')) {
+      parts = val.split('-');
+      const y = parseInt(parts[0], 10);
+      const m = parseInt(parts[1], 10) - 1;
+      const d = parseInt(parts[2], 10);
+      return new Date(y, m, d);
+    }
+    return null;
+  };
+
+  const getFormatted = (val) => {
+    const d = parseVal(val);
+    if (!d || isNaN(d.getTime())) return '';
+    const dd = String(d.getDate()).padStart(2, '0');
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const yyyy = d.getFullYear();
+    return `${dd}/${mm}/${yyyy}`;
+  };
+
+  const [inputValue, setInputValue] = useState(getFormatted(value));
+  const [isOpen, setIsOpen] = useState(false);
+
+  useEffect(() => {
+    setInputValue(getFormatted(value));
+  }, [value]);
+
+  const parsedDate = parseVal(value) || new Date();
+  const [viewYear, setViewYear] = useState(parsedDate.getFullYear());
+  const [viewMonth, setViewMonth] = useState(parsedDate.getMonth());
+  
+  const containerRef = useRef(null);
+
+  useEffect(() => {
+    const handleOutsideClick = (e) => {
+      if (containerRef.current && !containerRef.current.contains(e.target)) {
+        setIsOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => document.removeEventListener('mousedown', handleOutsideClick);
+  }, []);
+
+  const handlePrevMonth = () => {
+    if (viewMonth === 0) {
+      setViewMonth(11);
+      setViewYear(viewYear - 1);
+    } else {
+      setViewMonth(viewMonth - 1);
+    }
+  };
+
+  const handleNextMonth = () => {
+    if (viewMonth === 11) {
+      setViewMonth(0);
+      setViewYear(viewYear + 1);
+    } else {
+      setViewMonth(viewMonth + 1);
+    }
+  };
+
+  const handleSelectDay = (day) => {
+    const selectedDate = new Date(viewYear, viewMonth, day);
+    const dd = String(selectedDate.getDate()).padStart(2, '0');
+    const mm = String(selectedDate.getMonth() + 1).padStart(2, '0');
+    const yyyy = selectedDate.getFullYear();
+    onChange(`${yyyy}-${mm}-${dd}`);
+    setIsOpen(false);
+  };
+
+  const monthNames = [
+    'January', 'February', 'March', 'April', 'May', 'June',
+    'July', 'August', 'September', 'October', 'November', 'December'
+  ];
+
+  const getDaysInMonth = (year, month) => new Date(year, month + 1, 0).getDate();
+  const getFirstDayOfMonth = (year, month) => new Date(year, month, 1).getDay();
+
+  const totalDays = getDaysInMonth(viewYear, viewMonth);
+  const firstDayIndex = getFirstDayOfMonth(viewYear, viewMonth);
+
+  const blanks = Array(firstDayIndex).fill(null);
+  const days = Array.from({ length: totalDays }, (_, i) => i + 1);
+  const grid = [...blanks, ...days];
+
+  return html`
+    <div ref=${containerRef} class="relative w-full">
+      <div class="relative">
+        <input 
+          type="text" 
+          value=${inputValue} 
+          placeholder=${placeholder}
+          onFocus=${() => setIsOpen(true)}
+          onInput=${(e) => {
+            const val = e.target.value;
+            setInputValue(val);
+
+            const match = val.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+            if (match) {
+              const d = parseInt(match[1], 10);
+              const m = parseInt(match[2], 10);
+              const y = parseInt(match[3], 10);
+              if (d >= 1 && d <= 31 && m >= 1 && m <= 12 && y >= 1000 && y <= 9999) {
+                const dd = String(d).padStart(2, '0');
+                const mm = String(m).padStart(2, '0');
+                onChange(`${y}-${mm}-${dd}`);
+              }
+            } else if (!val) {
+              onChange('');
+            }
+          }}
+          class="w-full px-4 py-2.5 bg-white border border-slate-200 text-slate-800 rounded focus:outline-none focus:ring-2 focus:ring-blue-600/20 text-sm font-semibold pr-10 cursor-pointer animate-fade-in" 
+        />
+        <div class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none">
+          <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
+          </svg>
+        </div>
+      </div>
+
+      ${isOpen && html`
+        <div class="absolute z-50 mt-1 bg-white border border-slate-200 rounded-xl shadow-xl p-4 w-72 select-none animate-fade-in">
+          <div class="flex items-center justify-between mb-4">
+            <button type="button" onClick=${handlePrevMonth} class="p-1 hover:bg-slate-100 rounded text-slate-600 transition-colors">
+              <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7" />
+              </svg>
+            </button>
+            <div class="font-bold text-slate-800 text-sm">
+              ${monthNames[viewMonth]} ${viewYear}
+            </div>
+            <button type="button" onClick=${handleNextMonth} class="p-1 hover:bg-slate-100 rounded text-slate-600 transition-colors">
+              <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" />
+              </svg>
+            </button>
+          </div>
+
+          <div class="grid grid-cols-7 gap-1 text-center text-[10px] font-bold text-slate-400 mb-2 uppercase tracking-wider">
+            <span>Su</span><span>Mo</span><span>Tu</span><span>We</span><span>Th</span><span>Fr</span><span>Sa</span>
+          </div>
+
+          <div class="grid grid-cols-7 gap-1">
+            ${grid.map((day, idx) => {
+              if (day === null) return html`<span key="blank-${idx}"></span>`;
+              
+              const isSelected = value && (() => {
+                const sDate = parseVal(value);
+                return sDate && sDate.getDate() === day && sDate.getMonth() === viewMonth && sDate.getFullYear() === viewYear;
+              })();
+
+              return html`
+                <button 
+                  key="day-${day}"
+                  type="button"
+                  onClick=${() => handleSelectDay(day)}
+                  class="h-8 w-8 text-xs font-semibold rounded-lg flex items-center justify-center transition-colors ${isSelected 
+                    ? 'bg-blue-600 text-white' 
+                    : 'text-slate-700 hover:bg-slate-100'}"
+                >
+                  ${day}
+                </button>
+              `;
+            })}
+          </div>
+        </div>
+      `}
+    </div>
+  `;
+}
+
 // --- CENTRALIZED REUSABLE CSS CONSTANTS ---
 const CSS_BTN_PRIMARY = 'bg-[#007bff] hover:bg-blue-700 text-white font-semibold text-sm px-4 py-2 rounded transition-all active:scale-95 shadow-sm';
 const CSS_BTN_CANCEL = 'bg-[#dc3545] hover:bg-red-700 text-white font-semibold text-sm px-4 py-2.5 rounded flex items-center justify-center space-x-1.5 transition-all active:scale-95 shadow-sm font-outfit uppercase';
@@ -396,7 +586,7 @@ function App() {
                       <div key=${notif.id} class="p-3 hover:bg-slate-50 flex flex-col space-y-1 ${notif.readStatus ? 'opacity-60' : 'bg-brand-teal/5'}">
                         <p class="text-xs text-slate-700 font-medium leading-tight">${notif.message}</p>
                         <div class="flex justify-between items-center text-[10px] text-slate-400">
-                          <span>${new Date(notif.createdAt).toLocaleDateString()}</span>
+                          <span>${globalFormatDate(notif.createdAt)}</span>
                           ${!notif.readStatus && html`
                             <button onClick=${() => markNotificationRead(notif.id)} class="text-brand-crimson hover:underline">Mark read</button>
                           `}
@@ -548,6 +738,7 @@ const onViewDetail = (view, id) => {
 // --- MODULE: DASHBOARD VIEW ---
 function DashboardView({ token, activeRole, onViewDetail: onViewDetailCb, onLogout }) {
   const [stats, setStats] = useState(null);
+  const [expandedProjId, setExpandedProjId] = useState(null);
   onViewDetailInstance = onViewDetailCb;
 
   useEffect(() => {
@@ -571,6 +762,12 @@ function DashboardView({ token, activeRole, onViewDetail: onViewDetailCb, onLogo
       })
       .catch(e => console.error(e));
   }, [token, activeRole]);
+
+  useEffect(() => {
+    if (window.lucide) {
+      window.lucide.createIcons();
+    }
+  }, [stats, expandedProjId]);
 
   if (!stats) return html`<div class="flex items-center justify-center p-12 text-slate-500 font-medium">Loading statistics...</div>`;
 
@@ -635,18 +832,124 @@ function DashboardView({ token, activeRole, onViewDetail: onViewDetailCb, onLogo
           </div>
           <div class="flex-1 flex flex-col overflow-hidden">
             <!-- Header -->
-            <div class="grid grid-cols-3 px-6 py-3 bg-slate-100 border-b border-slate-200 text-xs font-bold text-slate-500 uppercase tracking-wide">
-              <span class="col-span-2">Project Name</span>
-              <span class="text-right">Time (In Hours)</span>
+            <div class="grid grid-cols-12 px-6 py-3 bg-slate-100 border-b border-slate-200 text-xs font-bold text-slate-500 uppercase tracking-wide">
+              <span class="col-span-8">Project Name (Click to expand)</span>
+              <span class="col-span-4 text-right">Time (In Hours)</span>
             </div>
             <!-- Rows -->
             <div class="divide-y divide-slate-100 overflow-y-auto">
-              ${stats.projectVsTime.map((p, index) => html`
-                <div key=${p.projectId} class="grid grid-cols-3 px-6 py-4 text-sm font-medium ${index % 2 === 0 ? 'bg-slate-50/50' : 'bg-white'} hover:bg-slate-50 transition-all items-center">
-                  <button onClick=${() => onViewDetail('project', p.projectId)} class="col-span-2 text-slate-700 font-semibold hover:text-brand-crimson text-left">${p.projectName}</button>
-                  <span class="text-right text-slate-800 font-bold">${p.hours}</span>
-                </div>
-              `)}
+              ${stats.projectVsTime.length === 0 ? html`
+                <div class="px-6 py-8 text-center text-sm text-slate-400 font-medium">No active projects found</div>
+              ` : stats.projectVsTime.map((p, index) => {
+                const isExpanded = expandedProjId === p.projectId;
+                return html`
+                  <div key=${p.projectId} class="border-b border-slate-100 last:border-b-0">
+                    <!-- Row Header / Clickable Summary -->
+                    <div 
+                      onClick=${() => setExpandedProjId(isExpanded ? null : p.projectId)}
+                      class="grid grid-cols-12 px-6 py-4 text-sm font-medium ${index % 2 === 0 ? 'bg-slate-50/30' : 'bg-white'} hover:bg-slate-50/80 transition-all items-center cursor-pointer select-none"
+                    >
+                      <div class="col-span-8 flex items-center space-x-3">
+                        <i data-lucide=${isExpanded ? 'chevron-down' : 'chevron-right'} class="w-4 h-4 text-slate-400 flex-shrink-0 transition-transform"></i>
+                        <span class="text-slate-700 font-semibold hover:text-brand-crimson transition-colors">${p.projectName}</span>
+                        <span class="px-2.5 py-0.5 rounded-full text-[9px] font-bold border ${p.customerSignOff === 'Yes' ? 'bg-blue-50 text-blue-700 border-blue-200' : 'bg-slate-100 text-slate-600 border-slate-200'}">
+                          Sign Off: ${p.customerSignOff || 'No'}
+                        </span>
+                      </div>
+                      <div class="col-span-4 text-right flex items-center justify-end space-x-2">
+                        <span class="text-slate-800 font-bold font-outfit text-base">${p.hours} <span class="text-[10px] text-slate-400 font-normal">hrs</span></span>
+                      </div>
+                    </div>
+                    
+                    <!-- Expanded Detail View -->
+                    ${isExpanded && html`
+                      <div class="px-10 py-5 bg-slate-50/50 border-t border-slate-100 space-y-4 animate-slide-in select-none">
+                        
+                        <!-- Timeline & Effort Row -->
+                        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+                          
+                          <!-- Timeline Info -->
+                          <div class="p-3 bg-white border border-slate-200/60 rounded-xl shadow-xs">
+                            <span class="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-1">Timeline</span>
+                            <div class="flex items-center space-x-2 text-slate-700 font-semibold text-xs">
+                              <i data-lucide="calendar" class="w-3.5 h-3.5 text-brand-teal"></i>
+                              <span>
+                                ${p.startDate ? globalFormatDate(p.startDate) : 'N/A'} 
+                                <span class="text-slate-400 font-normal mx-1">to</span> 
+                                ${p.endDate ? globalFormatDate(p.endDate) : 'N/A'}
+                              </span>
+                            </div>
+                          </div>
+
+                          <!-- Hours Consumed (User specific) -->
+                          ${activeRole === 'Consultant' ? html`
+                            <div class="p-3 bg-white border border-slate-200/60 rounded-xl shadow-xs">
+                              <span class="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-1">Hours Consumed by You</span>
+                              <div class="flex items-center space-x-2 text-slate-700 font-semibold text-xs">
+                                <i data-lucide="user-check" class="w-3.5 h-3.5 text-brand-emerald"></i>
+                                <span>${p.myHours || 0} <span class="text-slate-400 font-normal">hrs</span></span>
+                              </div>
+                            </div>
+                          ` : null}
+
+                          <!-- Total Time Spent (Cumulative) -->
+                          <div class="p-3 bg-white border border-slate-200/60 rounded-xl shadow-xs">
+                            <span class="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-1">Total Time Spent</span>
+                            <div class="flex items-center space-x-2 text-slate-700 font-semibold text-xs">
+                              <i data-lucide="clock" class="w-3.5 h-3.5 text-brand-crimson"></i>
+                              <span>${p.totalHours || 0} <span class="text-slate-400 font-normal">hrs</span></span>
+                            </div>
+                          </div>
+
+                          <!-- Sign Off status -->
+                          <div class="p-3 bg-white border border-slate-200/60 rounded-xl shadow-xs">
+                            <span class="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-1">Customer Sign Off</span>
+                            <div class="flex items-center space-x-2 text-slate-700 font-semibold text-xs">
+                              <i data-lucide="file-check" class="w-3.5 h-3.5 text-blue-600"></i>
+                              <span class="font-bold uppercase ${p.customerSignOff === 'Yes' ? 'text-blue-600' : 'text-slate-500'}">${p.customerSignOff || 'No'}</span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <!-- Team Members / Consultants Involved -->
+                        <div class="space-y-2">
+                          <span class="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Consultants Involved (${p.consultants ? p.consultants.length : 0})</span>
+                          <div class="flex flex-wrap gap-2">
+                            ${!p.consultants || p.consultants.length === 0 ? html`
+                              <span class="text-xs text-slate-400 italic font-medium">No consultants allocated to this project</span>
+                            ` : p.consultants.map(c => html`
+                              <div key=${c.id} class="inline-flex items-center space-x-2 px-3 py-1.5 bg-white border border-slate-200 rounded-lg shadow-xs hover:border-slate-300 transition-colors">
+                                <div class="w-5 h-5 rounded-full bg-slate-100 flex items-center justify-center border border-slate-200 flex-shrink-0">
+                                  <span class="text-[9px] font-bold text-slate-500 uppercase">${c.firstName[0]}${c.lastName[0]}</span>
+                                </div>
+                                <div class="flex flex-col text-left">
+                                  <span class="text-xs font-bold text-slate-700 leading-none">${c.firstName} ${c.lastName}</span>
+                                  <span class="text-[9px] text-slate-400 font-medium mt-0.5">${c.designation || 'Consultant'}</span>
+                                </div>
+                              </div>
+                            `)}
+                          </div>
+                        </div>
+
+                        <!-- Quick Navigation Action -->
+                        <div class="flex justify-end pt-2">
+                          <button 
+                            onClick=${(e) => {
+                              e.stopPropagation();
+                              onViewDetail('project', p.projectId);
+                            }}
+                            class="px-4 py-2 bg-brand-crimson hover:bg-brand-crimson-dark text-white font-bold text-xs rounded-lg shadow-sm hover:shadow active:scale-[0.98] transition-all flex items-center space-x-1.5 uppercase font-outfit"
+                          >
+                            <i data-lucide="arrow-right-circle" class="w-3.5 h-3.5"></i>
+                            <span>Go to Project Workspace</span>
+                          </button>
+                        </div>
+
+                      </div>
+                    `}
+                  </div>
+                `;
+              })}
             </div>
           </div>
         </div>
@@ -709,7 +1012,8 @@ function AddCustomerForm({ token, onBack, onSuccess, showToast }) {
     email: '',
     mobile: '',
     status: 'Active',
-    description: ''
+    description: '',
+    signOff: 'No'
   });
 
   const [allConsultants, setAllConsultants] = useState([]);
@@ -940,6 +1244,19 @@ function AddCustomerForm({ token, onBack, onSuccess, showToast }) {
               </select>
             </div>
 
+            <div class="flex flex-col">
+              <label class="text-sm font-semibold text-slate-800 mb-1">Sign Off (Yes/No)</label>
+              <select 
+                value=${formData.signOff} 
+                onChange=${(e) => setFormData({...formData, signOff: e.target.value})} 
+                class="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 text-slate-800 rounded text-sm focus:outline-none focus:ring-2 focus:ring-[#007bff]/20 appearance-none font-bold"
+                style=${{ backgroundImage: 'url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 24 24\' fill=\'none\' stroke=\'%234a5568\' stroke-width=\'2\' stroke-linecap=\'round\' stroke-linejoin=\'round\'%3E%3Cpolyline points=\'6 9 12 15 18 9\'/%3E%3C/svg%3E")', backgroundPosition: 'right 1rem center', backgroundRepeat: 'no-repeat', backgroundSize: '1.25em' }}
+              >
+                <option value="No">No</option>
+                <option value="Yes">Yes</option>
+              </select>
+            </div>
+
             <div class="flex flex-col md:col-span-2">
               <label class="text-sm font-semibold text-slate-800 mb-1">Description</label>
               <textarea 
@@ -1117,6 +1434,7 @@ function CustomersListView({ token, activeRole, onViewDetail, showToast }) {
                 <th class="px-6 py-4">Contact Person</th>
                 <th class="px-6 py-4">Mobile</th>
                 <th class="px-6 py-4">City</th>
+                <th class="px-6 py-4">Sign Off</th>
                 <th class="px-6 py-4">Status</th>
                 <th class="px-6 py-4 text-center">Action</th>
               </tr>
@@ -1124,7 +1442,7 @@ function CustomersListView({ token, activeRole, onViewDetail, showToast }) {
             <tbody class="divide-y divide-slate-100">
               ${list.length === 0 ? html`
                 <tr>
-                  <td colSpan="7" class="p-8 text-center text-sm text-slate-400 font-medium">No customers found</td>
+                  <td colSpan="8" class="p-8 text-center text-sm text-slate-400 font-medium">No customers found</td>
                 </tr>
               ` : list.map((item, index) => html`
                 <tr key=${item.id} class="text-sm font-medium hover:bg-slate-50 transition-all ${index % 2 === 0 ? 'bg-slate-50/20' : 'bg-white'}">
@@ -1133,6 +1451,11 @@ function CustomersListView({ token, activeRole, onViewDetail, showToast }) {
                   <td class="px-6 py-4 text-slate-600">${item.contactPerson || 'N/A'}</td>
                   <td class="px-6 py-4 text-slate-600">${item.mobile || 'N/A'}</td>
                   <td class="px-6 py-4 text-slate-600">${item.city || 'N/A'}</td>
+                  <td class="px-6 py-4">
+                    <span class="px-2 py-0.5 rounded text-[10px] font-bold border ${item.signOff === 'Yes' ? 'bg-blue-100 text-blue-700 border-blue-200' : 'bg-slate-100 text-slate-600 border-slate-200'}">
+                      ${item.signOff || 'No'}
+                    </span>
+                  </td>
                   <td class="px-6 py-4">
                     <span class="px-2.5 py-1 rounded-full text-[10px] font-bold tracking-wide border ${item.status.toUpperCase() === 'ACTIVE' ? 'bg-green-100 text-green-700 border-green-200' : item.status.toUpperCase() === 'INACTIVE' ? 'bg-yellow-100 text-yellow-700 border-yellow-200' : 'bg-red-100 text-red-700 border-red-200'}">
                       ${item.status.toUpperCase()}
@@ -1171,7 +1494,8 @@ function CustomerDetailView({ id, token, activeRole, activeTab, setActiveTab, on
     email: '',
     mobile: '',
     status: '',
-    description: ''
+    description: '',
+    signOff: 'No'
   });
   
   // Pagination
@@ -1197,7 +1521,8 @@ function CustomerDetailView({ id, token, activeRole, activeTab, setActiveTab, on
           email: data.email || '',
           mobile: data.mobile || '',
           status: data.status || 'Active',
-          description: data.description || ''
+          description: data.description || '',
+          signOff: data.signOff || 'No'
         });
       })
       .catch(e => console.error(e));
@@ -1485,6 +1810,25 @@ function CustomerDetailView({ id, token, activeRole, activeTab, setActiveTab, on
                 ` : html`
                   <select disabled class="w-full px-4 py-2.5 border rounded text-sm cursor-not-allowed focus:outline-none appearance-none font-bold ${customer.status.toUpperCase() === 'ACTIVE' ? 'bg-green-50 border-green-200 text-green-700' : customer.status.toUpperCase() === 'INACTIVE' ? 'bg-yellow-50 border-yellow-200 text-yellow-700' : 'bg-red-50 border-red-200 text-red-700'}" style=${{ backgroundImage: 'url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 24 24\' fill=\'none\' stroke=\'%234a5568\' stroke-width=\'2\' stroke-linecap=\'round\' stroke-linejoin=\'round\'%3E%3Cpolyline points=\'6 9 12 15 18 9\'/%3E%3C/svg%3E")', backgroundPosition: 'right 1rem center', backgroundRepeat: 'no-repeat', backgroundSize: '1.25em' }}>
                     <option>${(customer.status || 'Active').toUpperCase()}</option>
+                  </select>
+                `}
+              </div>
+
+              <div class="flex flex-col">
+                <label class="text-sm font-semibold text-slate-800 mb-1">Sign Off (Yes/No)</label>
+                ${isEditing ? html`
+                  <select 
+                    value=${editData.signOff} 
+                    onChange=${(e) => setEditData({...editData, signOff: e.target.value})}
+                    class="w-full px-4 py-2.5 bg-white border border-slate-200 text-slate-800 rounded text-sm focus:outline-none focus:ring-2 focus:ring-[#007bff]/20 appearance-none font-bold"
+                    style=${{ backgroundImage: 'url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 24 24\' fill=\'none\' stroke=\'%234a5568\' stroke-width=\'2\' stroke-linecap=\'round\' stroke-linejoin=\'round\'%3E%3Cpolyline points=\'6 9 12 15 18 9\'/%3E%3C/svg%3E")', backgroundPosition: 'right 1rem center', backgroundRepeat: 'no-repeat', backgroundSize: '1.25em' }}
+                  >
+                    <option value="No">No</option>
+                    <option value="Yes">Yes</option>
+                  </select>
+                ` : html`
+                  <select disabled class="w-full px-4 py-2.5 border rounded text-sm cursor-not-allowed focus:outline-none appearance-none font-bold ${customer.signOff === 'Yes' ? 'bg-blue-50 border-blue-200 text-blue-700' : 'bg-slate-50 border-slate-200 text-slate-700'}" style=${{ backgroundImage: 'url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 24 24\' fill=\'none\' stroke=\'%234a5568\' stroke-width=\'2\' stroke-linecap=\'round\' stroke-linejoin=\'round\'%3E%3Cpolyline points=\'6 9 12 15 18 9\'/%3E%3C/svg%3E")', backgroundPosition: 'right 1rem center', backgroundRepeat: 'no-repeat', backgroundSize: '1.25em' }}>
+                    <option>${customer.signOff || 'No'}</option>
                   </select>
                 `}
               </div>
@@ -2142,7 +2486,7 @@ function ConsultantDetailView({ id, token, activeRole, activeTab: routerActiveTa
     const dd = String(d.getDate()).padStart(2, '0');
     const mm = String(d.getMonth() + 1).padStart(2, '0');
     const yyyy = d.getFullYear();
-    return `${dd}-${mm}-${yyyy}`;
+    return `${dd}/${mm}/${yyyy}`;
   };
 
   const getProjectCode = (id) => {
@@ -2664,14 +3008,23 @@ function AddProjectForm({ token, onBack, onSuccess, showToast }) {
     // Enforce validations
     const newErrors = {};
     if (!formData.customerId) newErrors.customerId = 'Customer is required';
-    if (!formData.id) newErrors.id = 'Project ID is required';
     if (!formData.name) newErrors.name = 'Project Name is required';
     if (!formData.startDate) newErrors.startDate = 'Start Date is required';
     if (!formData.endDate) newErrors.endDate = 'End Date is required';
+
+    if (formData.startDate && formData.endDate) {
+      if (new Date(formData.startDate) > new Date(formData.endDate)) {
+        newErrors.endDate = 'End Date must be after Start Date';
+      }
+    }
+
     if (!formData.billingType) newErrors.billingType = 'Billing Type is required';
     if (!formData.projectType) newErrors.projectType = 'Type is required';
     if (!formData.status) newErrors.status = 'Status is required';
     if (!formData.managerId) newErrors.managerId = 'Manager is required';
+    if (formData.billingType === 'Billable' && (!formData.salesOrderNumber || !formData.salesOrderNumber.trim())) {
+      newErrors.salesOrderNumber = 'Sales Order (SO) Number is required for Billable projects';
+    }
 
     if (Object.keys(newErrors).length > 0) {
       setErrors(newErrors);
@@ -2689,6 +3042,7 @@ function AddProjectForm({ token, onBack, onSuccess, showToast }) {
         plannedEffortHours: formData.plannedEffortHours ? parseFloat(formData.plannedEffortHours) : null,
         overheadPerPersonMonth: formData.overheadPerPersonMonth ? parseFloat(formData.overheadPerPersonMonth) : 0
       };
+      delete payload.id;
 
       const res = await fetch(`${API_BASE}/projects`, {
         method: 'POST',
@@ -2712,13 +3066,24 @@ function AddProjectForm({ token, onBack, onSuccess, showToast }) {
   };
 
   const handleInputChange = (field, val) => {
-    setFormData(prev => ({ ...prev, [field]: val }));
+    setFormData(prev => {
+      const updated = { ...prev, [field]: val };
+      if (field === 'billingType' && val === 'Non-Billable') {
+        updated.salesOrderNumber = '';
+      }
+      return updated;
+    });
     if (val) {
-      setErrors(prev => ({ ...prev, [field]: '' }));
+      setErrors(prev => {
+        const updated = { ...prev, [field]: '' };
+        if (field === 'billingType' && val === 'Non-Billable') {
+          updated.salesOrderNumber = '';
+        }
+        return updated;
+      });
     } else {
       let label = '';
       if (field === 'customerId') label = 'Customer is required';
-      else if (field === 'id') label = 'Project ID is required';
       else if (field === 'name') label = 'Project Name is required';
       else if (field === 'startDate') label = 'Start Date is required';
       else if (field === 'endDate') label = 'End Date is required';
@@ -2726,6 +3091,7 @@ function AddProjectForm({ token, onBack, onSuccess, showToast }) {
       else if (field === 'projectType') label = 'Type is required';
       else if (field === 'status') label = 'Status is required';
       else if (field === 'managerId') label = 'Manager is required';
+      else if (field === 'salesOrderNumber' && formData.billingType === 'Billable') label = 'Sales Order (SO) Number is required';
 
       if (label) {
         setErrors(prev => ({ ...prev, [field]: label }));
@@ -2778,16 +3144,15 @@ function AddProjectForm({ token, onBack, onSuccess, showToast }) {
               
               <!-- Project ID -->
               <div class="flex flex-col">
-                <label class="text-sm font-bold text-slate-800 mb-1">Project ID<span class="text-red-500">*</span></label>
+                <label class="text-sm font-bold text-slate-800 mb-1">Project ID</label>
                 <input 
                   key="add-proj-id"
                   type="text" 
-                  value=${formData.id} 
-                  onInput=${(e) => handleInputChange('id', e.target.value)} 
-                  placeholder="Enter Project Code" 
-                  class="w-full px-4 py-2.5 bg-white border border-slate-200 text-slate-800 rounded focus:outline-none focus:ring-2 focus:ring-blue-600/20 text-sm font-semibold" 
+                  disabled
+                  readOnly
+                  value="(Auto-generated by system)" 
+                  class="w-full px-4 py-2.5 bg-[#eef2f6] border border-slate-200 text-slate-500 rounded text-sm font-semibold cursor-not-allowed focus:outline-none" 
                 />
-                ${errors.id && html`<span class="text-red-500 text-xs mt-1 font-semibold">${errors.id}</span>`}
               </div>
 
               <!-- Project Name -->
@@ -2807,12 +3172,9 @@ function AddProjectForm({ token, onBack, onSuccess, showToast }) {
               <!-- Start Date -->
               <div class="flex flex-col">
                 <label class="text-sm font-bold text-slate-800 mb-1">Start Date<span class="text-red-500">*</span></label>
-                <input 
-                  key="add-proj-start"
-                  type="date" 
+                <${DatePicker} 
                   value=${formData.startDate} 
-                  onInput=${(e) => handleInputChange('startDate', e.target.value)} 
-                  class="w-full px-4 py-2.5 bg-white border border-slate-200 text-slate-800 rounded focus:outline-none focus:ring-2 focus:ring-blue-600/20 text-sm font-semibold" 
+                  onChange=${(val) => handleInputChange('startDate', val)} 
                 />
                 ${errors.startDate && html`<span class="text-red-500 text-xs mt-1 font-semibold">${errors.startDate}</span>`}
               </div>
@@ -2820,12 +3182,9 @@ function AddProjectForm({ token, onBack, onSuccess, showToast }) {
               <!-- End Date -->
               <div class="flex flex-col">
                 <label class="text-sm font-bold text-slate-800 mb-1">End Date<span class="text-red-500">*</span></label>
-                <input 
-                  key="add-proj-end"
-                  type="date" 
+                <${DatePicker} 
                   value=${formData.endDate} 
-                  onInput=${(e) => handleInputChange('endDate', e.target.value)} 
-                  class="w-full px-4 py-2.5 bg-white border border-slate-200 text-slate-800 rounded focus:outline-none focus:ring-2 focus:ring-blue-600/20 text-sm font-semibold" 
+                  onChange=${(val) => handleInputChange('endDate', val)} 
                 />
                 ${errors.endDate && html`<span class="text-red-500 text-xs mt-1 font-semibold">${errors.endDate}</span>`}
               </div>
@@ -2929,17 +3288,24 @@ function AddProjectForm({ token, onBack, onSuccess, showToast }) {
                 />
               </div>
 
-              <!-- Sales Order Number -->
+              <!-- Sales Order (SO) Number -->
               <div class="flex flex-col">
-                <label class="text-sm font-bold text-slate-800 mb-1">Sales Order Number</label>
+                <label class="text-sm font-bold text-slate-800 mb-1">
+                  Sales Order (SO) Number${formData.billingType === 'Billable' ? html`<span class="text-red-500">*</span>` : ''}
+                </label>
                 <input 
                   key="add-proj-so"
                   type="text" 
-                  value=${formData.salesOrderNumber} 
+                  disabled=${formData.billingType === 'Non-Billable'}
+                  readOnly=${formData.billingType === 'Non-Billable'}
+                  value=${formData.billingType === 'Non-Billable' ? '(Auto-generated: Non-Billable+counter)' : (formData.salesOrderNumber || '')} 
                   onInput=${(e) => handleInputChange('salesOrderNumber', e.target.value)} 
-                  placeholder="Enter Sales Order Number" 
-                  class="w-full px-4 py-2.5 bg-white border border-slate-200 text-slate-800 rounded focus:outline-none focus:ring-2 focus:ring-blue-600/20 text-sm font-semibold" 
+                  placeholder=${formData.billingType === 'Non-Billable' ? '(Auto-generated: Non-Billable+counter)' : 'Enter Sales Order (SO) Number'} 
+                  class=${formData.billingType === 'Non-Billable' 
+                    ? "w-full px-4 py-2.5 bg-[#eef2f6] border border-slate-200 text-slate-500 rounded text-sm font-semibold cursor-not-allowed focus:outline-none" 
+                    : "w-full px-4 py-2.5 bg-white border border-slate-200 text-slate-800 rounded focus:outline-none focus:ring-2 focus:ring-blue-600/20 text-sm font-semibold"} 
                 />
+                ${errors.salesOrderNumber && html`<span class="text-red-500 text-xs mt-1 font-semibold">${errors.salesOrderNumber}</span>`}
               </div>
 
               <!-- Overhead Per Person Per Month(INR) -->
@@ -3136,7 +3502,7 @@ function ProjectsListView({ token, activeRole, onViewDetail, showToast }) {
                     <td class="px-6 py-4 font-semibold text-slate-700 whitespace-normal leading-relaxed max-w-[200px]">${p.name}</td>
                     <td class="px-6 py-4 text-slate-600 font-semibold">${p.customer.name}</td>
                     <td class="px-6 py-4 text-xs font-bold text-slate-500">
-                      ${p.startDate ? new Date(p.startDate).toLocaleDateString() : 'N/A'} - ${p.endDate ? new Date(p.endDate).toLocaleDateString() : 'N/A'}
+                      ${p.startDate ? globalFormatDate(p.startDate) : 'N/A'} - ${p.endDate ? globalFormatDate(p.endDate) : 'N/A'}
                     </td>
                     <td class="px-6 py-4">
                       <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-100 text-slate-600 border border-slate-200 uppercase tracking-wider">${p.billingType}</span>
@@ -3215,10 +3581,10 @@ function ProjectDetailView({ id, token, activeRole, activeTab, setActiveTab, onB
     if (!dateStr) return '';
     const d = new Date(dateStr);
     if (isNaN(d.getTime())) return 'N/A';
-    const mm = String(d.getMonth() + 1).padStart(2, '0');
     const dd = String(d.getDate()).padStart(2, '0');
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
     const yyyy = d.getFullYear();
-    return `${mm}/${dd}/${yyyy}`;
+    return `${dd}/${mm}/${yyyy}`;
   };
 
   const formatDateDMY = (dateStr) => {
@@ -3228,7 +3594,7 @@ function ProjectDetailView({ id, token, activeRole, activeTab, setActiveTab, onB
     const dd = String(d.getDate()).padStart(2, '0');
     const mm = String(d.getMonth() + 1).padStart(2, '0');
     const yyyy = d.getFullYear();
-    return `${dd}-${mm}-${yyyy}`;
+    return `${dd}/${mm}/${yyyy}`;
   };
 
   const normalizeSprintStatus = (status) => {
@@ -3316,6 +3682,16 @@ function ProjectDetailView({ id, token, activeRole, activeTab, setActiveTab, onB
     e.preventDefault();
     if (!editData.name || !editData.customerId || !editData.managerId) {
       showToast('Project Name, Customer and Manager are required.', 'error');
+      return;
+    }
+    if (editData.startDate && editData.endDate) {
+      if (new Date(editData.startDate) > new Date(editData.endDate)) {
+        showToast('Start Date must be before or equal to End Date.', 'error');
+        return;
+      }
+    }
+    if ((editData.billingType || p.billingType) === 'Billable' && (!editData.salesOrderNumber || !editData.salesOrderNumber.trim())) {
+      showToast('Sales Order (SO) Number is required for Billable projects.', 'error');
       return;
     }
     try {
@@ -3496,11 +3872,9 @@ function ProjectDetailView({ id, token, activeRole, activeTab, setActiveTab, onB
               <div class="flex flex-col">
                 <label class="text-sm font-bold text-slate-800 mb-1">Start Date<span class="text-red-500">*</span></label>
                 ${isEditing ? html`
-                  <input
-                    type="date"
+                  <${DatePicker}
                     value=${editData.startDate}
-                    onChange=${(e) => setEditData({...editData, startDate: e.target.value})}
-                    class="w-full px-4 py-2.5 bg-white border border-slate-200 text-slate-800 rounded text-sm focus:outline-none focus:ring-2 focus:ring-[#007bff]/20"
+                    onChange=${(val) => setEditData({...editData, startDate: val})}
                   />
                 ` : html`
                   <input type="text" readOnly disabled value=${formatDate(p.startDate)} class="w-full px-4 py-2.5 bg-[#eef2f6] border border-slate-200 text-slate-700 rounded text-sm cursor-not-allowed focus:outline-none" />
@@ -3510,11 +3884,9 @@ function ProjectDetailView({ id, token, activeRole, activeTab, setActiveTab, onB
               <div class="flex flex-col">
                 <label class="text-sm font-bold text-slate-800 mb-1">End Date<span class="text-red-500">*</span></label>
                 ${isEditing ? html`
-                  <input
-                    type="date"
+                  <${DatePicker}
                     value=${editData.endDate}
-                    onChange=${(e) => setEditData({...editData, endDate: e.target.value})}
-                    class="w-full px-4 py-2.5 bg-white border border-slate-200 text-slate-800 rounded text-sm focus:outline-none focus:ring-2 focus:ring-[#007bff]/20"
+                    onChange=${(val) => setEditData({...editData, endDate: val})}
                   />
                 ` : html`
                   <input type="text" readOnly disabled value=${formatDate(p.endDate)} class="w-full px-4 py-2.5 bg-[#eef2f6] border border-slate-200 text-slate-700 rounded text-sm cursor-not-allowed focus:outline-none" />
@@ -3526,7 +3898,14 @@ function ProjectDetailView({ id, token, activeRole, activeTab, setActiveTab, onB
                 <select 
                   disabled=${!isEditing}
                   value=${isEditing ? editData.billingType : p.billingType} 
-                  onChange=${(e) => setEditData({...editData, billingType: e.target.value})}
+                  onChange=${(e) => {
+                    const newType = e.target.value;
+                    const updated = { ...editData, billingType: newType };
+                    if (newType === 'Non-Billable') {
+                      updated.salesOrderNumber = '';
+                    }
+                    setEditData(updated);
+                  }}
                   class="w-full px-4 py-2.5 border border-slate-200 rounded text-sm focus:outline-none focus:ring-2 focus:ring-[#007bff]/20 appearance-none ${!isEditing ? 'bg-[#eef2f6] text-slate-700 cursor-not-allowed' : 'bg-white text-slate-800'}"
                   style=${{ backgroundImage: 'url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 24 24\' fill=\'none\' stroke=\'%234a5568\' stroke-width=\'2\' stroke-linecap=\'round\' stroke-linejoin=\'round\'%3E%3Cpolyline points=\'6 9 12 15 18 9\'/%3E%3C/svg%3E")', backgroundPosition: 'right 1rem center', backgroundRepeat: 'no-repeat', backgroundSize: '1.25em' }}
                 >
@@ -3620,15 +3999,17 @@ function ProjectDetailView({ id, token, activeRole, activeTab, setActiveTab, onB
               </div>
 
               <div class="flex flex-col">
-                <label class="text-sm font-bold text-slate-800 mb-1">Sales Order Number</label>
+                <label class="text-sm font-bold text-slate-800 mb-1">
+                  Sales Order (SO) Number${(isEditing ? editData.billingType : p.billingType) === 'Billable' ? html`<span class="text-red-500">*</span>` : ''}
+                </label>
                 <input 
                   type="text" 
-                  readOnly=${!isEditing} 
-                  disabled=${!isEditing}
-                  placeholder="Enter Sales Order Number" 
-                  value=${isEditing ? editData.salesOrderNumber : (p.salesOrderNumber || '')} 
+                  readOnly=${!isEditing || (isEditing && editData.billingType === 'Non-Billable')} 
+                  disabled=${!isEditing || (isEditing && editData.billingType === 'Non-Billable')}
+                  placeholder=${(isEditing ? editData.billingType : p.billingType) === 'Non-Billable' ? '(Auto-generated: Non-Billable+counter)' : 'Enter Sales Order (SO) Number'} 
+                  value=${(isEditing ? editData.billingType : p.billingType) === 'Non-Billable' ? (isEditing ? '(Auto-generated: Non-Billable+counter)' : (p.salesOrderNumber || '')) : (isEditing ? editData.salesOrderNumber : (p.salesOrderNumber || ''))} 
                   onChange=${(e) => setEditData({...editData, salesOrderNumber: e.target.value})}
-                  class=${isEditing ? "w-full px-4 py-2.5 bg-white border border-slate-200 text-slate-800 rounded text-sm focus:outline-none focus:ring-2 focus:ring-[#007bff]/20" : "w-full px-4 py-2.5 bg-[#eef2f6] border border-slate-200 text-slate-700 rounded text-sm cursor-not-allowed focus:outline-none"} 
+                  class=${(!isEditing || (isEditing && editData.billingType === 'Non-Billable')) ? "w-full px-4 py-2.5 bg-[#eef2f6] border border-slate-200 text-slate-700 rounded text-sm cursor-not-allowed focus:outline-none" : "w-full px-4 py-2.5 bg-white border border-slate-200 text-slate-800 rounded text-sm focus:outline-none focus:ring-2 focus:ring-[#007bff]/20"} 
                 />
               </div>
 
@@ -3711,7 +4092,7 @@ function ProjectDetailView({ id, token, activeRole, activeTab, setActiveTab, onB
                 ` : paginatedSprints.map((s, index) => html`
                   <tr key=${s.id} class="text-sm font-medium hover:bg-slate-50 transition-all bg-[#f8f9fa]">
                     <td class="px-6 py-5 text-slate-700 text-center align-middle whitespace-normal max-w-[120px] mx-auto leading-relaxed font-semibold">${s.sprintCode}</td>
-                    <td class="px-6 py-5 text-slate-700 text-center align-middle font-semibold">${p.customer.name}</td>
+                    <td class="px-6 py-5 text-slate-700 text-center align-middle font-semibold">${p.customer.id}</td>
                     <td class="px-6 py-5 text-slate-700 text-center align-middle whitespace-normal max-w-[200px] mx-auto leading-relaxed">${s.name}</td>
                     <td class="px-6 py-5 text-slate-700 text-center align-middle">${formatDateDMY(s.startDate)}</td>
                     <td class="px-6 py-5 text-slate-700 text-center align-middle">${formatDateDMY(s.endDate)}</td>
@@ -3975,10 +4356,10 @@ function SprintDetailView({ id, token, activeRole, activeTab, setActiveTab, onBa
     if (!dateStr) return '';
     const d = new Date(dateStr);
     if (isNaN(d.getTime())) return 'N/A';
-    const mm = String(d.getMonth() + 1).padStart(2, '0');
     const dd = String(d.getDate()).padStart(2, '0');
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
     const yyyy = d.getFullYear();
-    return `${mm}/${dd}/${yyyy}`;
+    return `${dd}/${mm}/${yyyy}`;
   };
 
   const formatDateDMY = (dateStr) => {
@@ -3988,7 +4369,7 @@ function SprintDetailView({ id, token, activeRole, activeTab, setActiveTab, onBa
     const dd = String(d.getDate()).padStart(2, '0');
     const mm = String(d.getMonth() + 1).padStart(2, '0');
     const yyyy = d.getFullYear();
-    return `${dd}-${mm}-${yyyy}`;
+    return `${dd}/${mm}/${yyyy}`;
   };
 
   const normalizeSprintStatus = (status) => {
@@ -4090,12 +4471,9 @@ function SprintDetailView({ id, token, activeRole, activeTab, setActiveTab, onBa
               <div class="flex flex-col">
                 <label class="text-sm font-bold text-slate-800 mb-1">Start Date<span class="text-red-500">*</span></label>
                 ${isEditing ? html`
-                  <input
-                    key="sprint-startdate-edit"
-                    type="date"
+                  <${DatePicker}
                     value=${editData.startDate}
-                    onInput=${(e) => setEditData({...editData, startDate: e.target.value})}
-                    class="w-full px-4 py-2.5 bg-white border border-slate-200 text-slate-800 rounded text-sm focus:outline-none focus:ring-2 focus:ring-[#007bff]/20"
+                    onChange=${(val) => setEditData({...editData, startDate: val})}
                   />
                 ` : html`
                   <input key="sprint-startdate-view" type="text" readOnly disabled value=${formatDate(sprint.startDate)} class="w-full px-4 py-2.5 bg-[#eef2f6] border border-slate-200 text-slate-700 rounded text-sm cursor-not-allowed focus:outline-none" />
@@ -4105,12 +4483,9 @@ function SprintDetailView({ id, token, activeRole, activeTab, setActiveTab, onBa
               <div class="flex flex-col">
                 <label class="text-sm font-bold text-slate-800 mb-1">End Date<span class="text-red-500">*</span></label>
                 ${isEditing ? html`
-                  <input
-                    key="sprint-enddate-edit"
-                    type="date"
+                  <${DatePicker}
                     value=${editData.endDate}
-                    onInput=${(e) => setEditData({...editData, endDate: e.target.value})}
-                    class="w-full px-4 py-2.5 bg-white border border-slate-200 text-slate-800 rounded text-sm focus:outline-none focus:ring-2 focus:ring-[#007bff]/20"
+                    onChange=${(val) => setEditData({...editData, endDate: val})}
                   />
                 ` : html`
                   <input key="sprint-enddate-view" type="text" readOnly disabled value=${formatDate(sprint.endDate)} class="w-full px-4 py-2.5 bg-[#eef2f6] border border-slate-200 text-slate-700 rounded text-sm cursor-not-allowed focus:outline-none" />
@@ -4349,7 +4724,7 @@ function SprintsListView({ token, activeRole, onViewDetail, openAddSprintModal }
     const dd = String(d.getDate()).padStart(2, '0');
     const mm = String(d.getMonth() + 1).padStart(2, '0');
     const yyyy = d.getFullYear();
-    return `${dd}-${mm}-${yyyy}`;
+    return `${dd}/${mm}/${yyyy}`;
   };
 
   const normalizeSprintStatus = (status) => {
@@ -4781,27 +5156,27 @@ function AddTaskForm({ token, onBack, onSuccess, showToast, prefilledCustomer, p
               </div>
               <div>
                 <label class="block text-slate-800 text-sm font-bold mb-2">Start Date</label>
-                <input type="date" value=${formData.startDate} onChange=${e => setFormData({...formData, startDate: e.target.value})} class=${CSS_INPUT} />
+                <${DatePicker} value=${formData.startDate} onChange=${val => setFormData({...formData, startDate: val})} />
               </div>
               <div>
                 <label class="block text-slate-800 text-sm font-bold mb-2">End Date</label>
-                <input type="date" value=${formData.endDate} onChange=${e => setFormData({...formData, endDate: e.target.value})} class=${CSS_INPUT} />
+                <${DatePicker} value=${formData.endDate} onChange=${val => setFormData({...formData, endDate: val})} />
               </div>
               <div>
                 <label class="block text-slate-800 text-sm font-bold mb-2">Actual Start Date</label>
-                <input type="date" value=${formData.actualStartDate} onChange=${e => setFormData({...formData, actualStartDate: e.target.value})} class=${CSS_INPUT} />
+                <${DatePicker} value=${formData.actualStartDate} onChange=${val => setFormData({...formData, actualStartDate: val})} />
               </div>
               <div>
                 <label class="block text-slate-800 text-sm font-bold mb-2">Actual End Date</label>
-                <input type="date" value=${formData.actualEndDate} onChange=${e => setFormData({...formData, actualEndDate: e.target.value})} class=${CSS_INPUT} />
+                <${DatePicker} value=${formData.actualEndDate} onChange=${val => setFormData({...formData, actualEndDate: val})} />
               </div>
               <div>
                 <label class="block text-slate-800 text-sm font-bold mb-2">Planned Start Date</label>
-                <input type="date" value=${formData.plannedStartDate} onChange=${e => setFormData({...formData, plannedStartDate: e.target.value})} class=${CSS_INPUT} />
+                <${DatePicker} value=${formData.plannedStartDate} onChange=${val => setFormData({...formData, plannedStartDate: val})} />
               </div>
               <div>
                 <label class="block text-slate-800 text-sm font-bold mb-2">Planned End Date</label>
-                <input type="date" value=${formData.plannedEndDate} onChange=${e => setFormData({...formData, plannedEndDate: e.target.value})} class=${CSS_INPUT} />
+                <${DatePicker} value=${formData.plannedEndDate} onChange=${val => setFormData({...formData, plannedEndDate: val})} />
               </div>
               <div>
                 <label class="block text-slate-800 text-sm font-bold mb-2">Planned Effort</label>
@@ -4899,7 +5274,7 @@ function TasksListView({ token, activeRole, onViewDetail, openAddTaskModal, show
     const dd = String(d.getDate()).padStart(2, '0');
     const mm = String(d.getMonth() + 1).padStart(2, '0');
     const yyyy = d.getFullYear();
-    return `${dd}-${mm}-${yyyy}`;
+    return `${dd}/${mm}/${yyyy}`;
   };
 
   const normalizeTaskStatus = (status) => {
@@ -5210,13 +5585,13 @@ function TaskDetailView({ id, token, activeRole, onBack, showToast, setShowLogTi
   const itemsPerPage = 5;
 
   const formatDate = (dateStr) => {
-    if (!dateStr) return 'mm/dd/yyyy';
+    if (!dateStr) return 'dd/mm/yyyy';
     const d = new Date(dateStr);
-    if (isNaN(d.getTime())) return 'mm/dd/yyyy';
-    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    if (isNaN(d.getTime())) return 'dd/mm/yyyy';
     const dd = String(d.getDate()).padStart(2, '0');
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
     const yyyy = d.getFullYear();
-    return `${mm}/${dd}/${yyyy}`;
+    return `${dd}/${mm}/${yyyy}`;
   };
 
   const formatDateDMY = (dateStr) => {
@@ -5226,7 +5601,7 @@ function TaskDetailView({ id, token, activeRole, onBack, showToast, setShowLogTi
     const dd = String(d.getDate()).padStart(2, '0');
     const mm = String(d.getMonth() + 1).padStart(2, '0');
     const yyyy = d.getFullYear();
-    return `${dd}-${mm}-${yyyy}`;
+    return `${dd}/${mm}/${yyyy}`;
   };
 
   const fetchTaskDetails = () => {
@@ -5585,12 +5960,10 @@ function TaskDetailView({ id, token, activeRole, onBack, showToast, setShowLogTi
                 <div>
                   <label class="block text-slate-800 text-sm font-bold mb-2">Start Date<span class="text-red-500">*</span></label>
                   ${isEditing ? html`
-                    <input 
-                      type="date" 
-                      value=${editData.startDate} 
-                      onChange=${(e) => setEditData({...editData, startDate: e.target.value})}
-                      class="bg-white border border-slate-300 text-slate-800 rounded p-2.5 w-full font-medium text-sm focus:outline-none focus:ring-2 focus:ring-[#007bff]/20" 
-                    />
+                      <${DatePicker}
+                        value=${editData.startDate}
+                        onChange=${(val) => setEditData({...editData, startDate: val})}
+                      />
                   ` : html`
                     <input type="text" readOnly disabled value=${formatDate(task.startDate)} class=${CSS_INPUT_DISABLED} />
                   `}
@@ -5599,12 +5972,10 @@ function TaskDetailView({ id, token, activeRole, onBack, showToast, setShowLogTi
                 <div>
                   <label class="block text-slate-800 text-sm font-bold mb-2">End Date</label>
                   ${isEditing ? html`
-                    <input 
-                      type="date" 
-                      value=${editData.endDate} 
-                      onChange=${(e) => setEditData({...editData, endDate: e.target.value})}
-                      class="bg-white border border-slate-300 text-slate-800 rounded p-2.5 w-full font-medium text-sm focus:outline-none focus:ring-2 focus:ring-[#007bff]/20" 
-                    />
+                      <${DatePicker}
+                        value=${editData.endDate}
+                        onChange=${(val) => setEditData({...editData, endDate: val})}
+                      />
                   ` : html`
                     <input type="text" readOnly disabled value=${formatDate(task.endDate)} class=${CSS_INPUT_DISABLED} />
                   `}
@@ -5614,12 +5985,10 @@ function TaskDetailView({ id, token, activeRole, onBack, showToast, setShowLogTi
                 <div>
                   <label class="block text-slate-800 text-sm font-bold mb-2">Actual Start Date</label>
                   ${isEditing ? html`
-                    <input 
-                      type="date" 
-                      value=${editData.actualStartDate} 
-                      onChange=${(e) => setEditData({...editData, actualStartDate: e.target.value})}
-                      class="bg-white border border-slate-300 text-slate-800 rounded p-2.5 w-full font-medium text-sm focus:outline-none focus:ring-2 focus:ring-[#007bff]/20" 
-                    />
+                      <${DatePicker}
+                        value=${editData.actualStartDate}
+                        onChange=${(val) => setEditData({...editData, actualStartDate: val})}
+                      />
                   ` : html`
                     <input type="text" readOnly disabled value=${formatDate(task.actualStartDate)} class=${CSS_INPUT_DISABLED} />
                   `}
@@ -5628,12 +5997,10 @@ function TaskDetailView({ id, token, activeRole, onBack, showToast, setShowLogTi
                 <div>
                   <label class="block text-slate-800 text-sm font-bold mb-2">Actual End Date</label>
                   ${isEditing ? html`
-                    <input 
-                      type="date" 
-                      value=${editData.actualEndDate} 
-                      onChange=${(e) => setEditData({...editData, actualEndDate: e.target.value})}
-                      class="bg-white border border-slate-300 text-slate-800 rounded p-2.5 w-full font-medium text-sm focus:outline-none focus:ring-2 focus:ring-[#007bff]/20" 
-                    />
+                      <${DatePicker}
+                        value=${editData.actualEndDate}
+                        onChange=${(val) => setEditData({...editData, actualEndDate: val})}
+                      />
                   ` : html`
                     <input type="text" readOnly disabled value=${formatDate(task.actualEndDate)} class=${CSS_INPUT_DISABLED} />
                   `}
@@ -5643,12 +6010,10 @@ function TaskDetailView({ id, token, activeRole, onBack, showToast, setShowLogTi
                 <div>
                   <label class="block text-slate-800 text-sm font-bold mb-2">Planned Start Date</label>
                   ${isEditing ? html`
-                    <input 
-                      type="date" 
-                      value=${editData.plannedStartDate} 
-                      onChange=${(e) => setEditData({...editData, plannedStartDate: e.target.value})}
-                      class="bg-white border border-slate-300 text-slate-800 rounded p-2.5 w-full font-medium text-sm focus:outline-none focus:ring-2 focus:ring-[#007bff]/20" 
-                    />
+                      <${DatePicker}
+                        value=${editData.plannedStartDate}
+                        onChange=${(val) => setEditData({...editData, plannedStartDate: val})}
+                      />
                   ` : html`
                     <input type="text" readOnly disabled value=${formatDate(task.plannedStartDate)} class=${CSS_INPUT_DISABLED} />
                   `}
@@ -5657,12 +6022,10 @@ function TaskDetailView({ id, token, activeRole, onBack, showToast, setShowLogTi
                 <div>
                   <label class="block text-slate-800 text-sm font-bold mb-2">Planned End Date</label>
                   ${isEditing ? html`
-                    <input 
-                      type="date" 
-                      value=${editData.plannedEndDate} 
-                      onChange=${(e) => setEditData({...editData, plannedEndDate: e.target.value})}
-                      class="bg-white border border-slate-300 text-slate-800 rounded p-2.5 w-full font-medium text-sm focus:outline-none focus:ring-2 focus:ring-[#007bff]/20" 
-                    />
+                      <${DatePicker}
+                        value=${editData.plannedEndDate}
+                        onChange=${(val) => setEditData({...editData, plannedEndDate: val})}
+                      />
                   ` : html`
                     <input type="text" readOnly disabled value=${formatDate(task.plannedEndDate)} class=${CSS_INPUT_DISABLED} />
                   `}
@@ -7434,22 +7797,16 @@ function ReportsView({ token, activeRole, user }) {
         ${showDates && html`
           <div class="flex flex-col">
             <label class="text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">Start Date<span class="text-red-500">*</span></label>
-            <input
-              type="date"
+            <${DatePicker}
               value=${startDate}
-              onChange=${(e) => setStartDate(e.target.value)}
-              required
-              class="bg-slate-50 border border-slate-200 text-slate-800 font-semibold text-xs px-3 py-2.5 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#007bff]/20"
+              onChange=${setStartDate}
             />
           </div>
           <div class="flex flex-col">
             <label class="text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">End Date<span class="text-red-500">*</span></label>
-            <input
-              type="date"
+            <${DatePicker}
               value=${endDate}
-              onChange=${(e) => setEndDate(e.target.value)}
-              required
-              class="bg-slate-50 border border-slate-200 text-slate-800 font-semibold text-xs px-3 py-2.5 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#007bff]/20"
+              onChange=${setEndDate}
             />
           </div>
         `}
@@ -8128,6 +8485,8 @@ function AddTaskModal({ token, onClose, showToast }) {
   const [consultants, setConsultants] = useState([]);
   const [sprints, setSprints] = useState([]);
   const [selectedProjectId, setSelectedProjectId] = useState('');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
 
   useEffect(() => {
     fetch(`${API_BASE}/projects`, { headers: { 'Authorization': `Bearer ${token}` } })
@@ -8161,8 +8520,8 @@ function AddTaskModal({ token, onClose, showToast }) {
       projectId: e.target.projectId.value,
       sprintId: e.target.sprintId.value ? parseInt(e.target.sprintId.value) : null,
       assignedConsultantId: e.target.assignedConsultantId.value ? parseInt(e.target.assignedConsultantId.value) : null,
-      startDate: e.target.startDate.value || null,
-      endDate: e.target.endDate.value || null,
+      startDate: startDate || null,
+      endDate: endDate || null,
       description: e.target.description.value
     };
 
@@ -8229,12 +8588,12 @@ function AddTaskModal({ token, onClose, showToast }) {
           <div class="grid grid-cols-2 gap-4">
             <div class="flex flex-col">
               <label class="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2">Start Date</label>
-              <input type="date" name="startDate" class="bg-slate-50 border border-slate-200 text-slate-800 font-medium px-3 py-2.5 rounded-lg focus:outline-none" />
+              <${DatePicker} value=${startDate} onChange=${setStartDate} />
             </div>
 
             <div class="flex flex-col">
               <label class="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2">End Date</label>
-              <input type="date" name="endDate" class="bg-slate-50 border border-slate-200 text-slate-800 font-medium px-3 py-2.5 rounded-lg focus:outline-none" />
+              <${DatePicker} value=${endDate} onChange=${setEndDate} />
             </div>
           </div>
 
@@ -8255,6 +8614,8 @@ function AddTaskModal({ token, onClose, showToast }) {
 
 function AddSprintModal({ token, onClose, showToast }) {
   const [projects, setProjects] = useState([]);
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
 
   useEffect(() => {
     fetch(`${API_BASE}/projects`, { headers: { 'Authorization': `Bearer ${token}` } })
@@ -8266,8 +8627,8 @@ function AddSprintModal({ token, onClose, showToast }) {
     e.preventDefault();
     const data = {
       projectId: e.target.projectId.value,
-      startDate: e.target.startDate.value || null,
-      endDate: e.target.endDate.value || null,
+      startDate: startDate || null,
+      endDate: endDate || null,
       status: e.target.status.value
     };
 
@@ -8311,12 +8672,12 @@ function AddSprintModal({ token, onClose, showToast }) {
           <div class="grid grid-cols-2 gap-4">
             <div class="flex flex-col">
               <label class="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2">Start Date</label>
-              <input type="date" name="startDate" class="bg-slate-50 border border-slate-200 text-slate-800 font-medium px-3 py-2.5 rounded-lg focus:outline-none" />
+              <${DatePicker} value=${startDate} onChange=${setStartDate} />
             </div>
 
             <div class="flex flex-col">
               <label class="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2">End Date</label>
-              <input type="date" name="endDate" class="bg-slate-50 border border-slate-200 text-slate-800 font-medium px-3 py-2.5 rounded-lg focus:outline-none" />
+              <${DatePicker} value=${endDate} onChange=${setEndDate} />
             </div>
           </div>
 
@@ -8342,11 +8703,13 @@ function AddSprintModal({ token, onClose, showToast }) {
 }
 
 function LogTimeModal({ taskId, token, onClose, showToast }) {
+  const [logDate, setLogDate] = useState(new Date().toISOString().split('T')[0]);
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     const data = {
       hours: parseFloat(e.target.hours.value),
-      logDate: e.target.logDate.value || null,
+      logDate: logDate || null,
       description: e.target.description.value
     };
 
@@ -8389,7 +8752,7 @@ function LogTimeModal({ taskId, token, onClose, showToast }) {
 
           <div class="flex flex-col">
             <label class="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2">Work Date*</label>
-            <input type="date" name="logDate" required class="bg-slate-50 border border-slate-200 text-slate-800 font-medium px-3 py-2.5 rounded-lg focus:outline-none" />
+            <${DatePicker} value=${logDate} onChange=${setLogDate} />
           </div>
 
           <div class="flex flex-col">
